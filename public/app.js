@@ -20,6 +20,8 @@ function h(tag, props, ...kids) {
   }
   return el;
 }
+const bar = (pct) => { const b = h('div', { class: 'bar' }); const f = h('span'); f.style.width = pct + '%'; b.append(f); return b; };
+
 function t(key, vars = {}) {
   const cat = state.catalogs[state.locale] || {};
   const raw = cat[key] ?? state.catalogs.en?.[key] ?? key;
@@ -63,7 +65,10 @@ function shell(content, active) {
   const root = document.getElementById('app');
   root.replaceChildren();
   if (!state.user) {
-    root.append(h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' }, brand(), h('span', { class: 'spacer' }), langSelect())), h('main', null, content));
+    root.append(h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' }, brand(), h('span', { class: 'spacer' }), langSelect(),
+      active !== 'login' ? h('a', { class: 'topbar-link', href: '#/login' }, t('auth.login')) : null,
+      active !== 'register' ? h('a', { class: 'btn primary small', href: '#/register' }, t('home.cta.start')) : null)),
+      h('main', { class: 'full' }, content));
     return;
   }
   const link = (href, label, key) => h('a', { href, 'aria-current': active === key ? 'page' : null }, label);
@@ -72,10 +77,10 @@ function shell(content, active) {
       brand(),
       h('nav', { class: 'nav' }, link('#/', t('nav.dashboard'), 'dash'), link('#/ideas/new', t('nav.newIdea'), 'new')),
       langSelect(),
-      h('button', { onclick: async () => { await api('POST', '/auth/logout').catch(() => {}); state.user = null; location.hash = '#/login'; render(); } }, t('nav.logout')))),
+      h('button', { class: 'ghost', onclick: async () => { await api('POST', '/auth/logout').catch(() => {}); state.user = null; location.hash = '#/login'; render(); } }, t('nav.logout')))),
     h('main', null, content));
 }
-const brand = () => h('a', { class: 'brand', href: '#/' }, h('span', { class: 'brand-mark' }), t('app.name'));
+const brand = () => h('a', { class: 'brand', href: '#/' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'IP'), h('span', { class: 'brand-name' }, t('app.name')));
 const loading = () => h('p', { class: 'muted', role: 'status' }, t('common.loading'));
 const alertBox = (kind, text) => h('div', { class: 'alert ' + kind, role: kind === 'error' ? 'alert' : 'note' }, text);
 
@@ -100,34 +105,53 @@ function authView(mode) {
     err,
     h('div', { class: 'field' }, h('label', { for: 'email' }, t('auth.email')), email),
     h('div', { class: 'field' }, h('label', { for: 'pw' }, t('auth.password')), pw, mode === 'register' ? h('div', { class: 'help' }, t('auth.passwordHint')) : null),
-    h('button', { class: 'primary', type: 'submit' }, mode === 'login' ? t('auth.login') : t('auth.register')));
+    h('button', { class: 'primary block', type: 'submit' }, mode === 'login' ? t('auth.login') : t('auth.register')));
   shell(h('div', { class: 'auth' },
-    h('div', { class: 'hero' }, h('h1', null, t('app.name')), h('p', null, t('auth.tagline'))),
-    h('div', { class: 'card' }, h('h2', null, t(mode === 'login' ? 'auth.title.login' : 'auth.title.register')), form,
-      h('p', { class: 'muted' }, h('a', { href: mode === 'login' ? '#/register' : '#/login' }, t(mode === 'login' ? 'auth.switchToRegister' : 'auth.switchToLogin'))))));
+    h('section', { class: 'auth-form' }, h('div', { class: 'auth-form-inner' },
+      h('h1', null, t(mode === 'login' ? 'auth.title.login' : 'auth.title.register')),
+      h('p', { class: 'sub' }, t(mode === 'login' ? 'auth.subtitle.login' : 'auth.subtitle.register')),
+      form,
+      h('p', { class: 'switch' }, t(mode === 'login' ? 'auth.switchPrompt.login' : 'auth.switchPrompt.register'), ' ',
+        h('a', { href: mode === 'login' ? '#/register' : '#/login' }, t(mode === 'login' ? 'auth.switchToRegister' : 'auth.switchToLogin'))),
+      h('p', { class: 'fineprint' }, t('auth.privacy')))),
+    h('aside', { class: 'auth-aside' }, h('div', { class: 'auth-aside-inner' },
+      h('h2', null, t('auth.headline')),
+      h('p', { class: 'lead' }, t('auth.tagline')),
+      reportExcerpt()))), mode);
 }
 
-function usageCard(u) {
-  return h('div', { class: 'card' }, h('h3', null, t('usage.title')),
-    h('p', null, t('usage.text', { used: u.creditsUsed, limit: u.creditsLimit })),
-    h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': u.creditsLimit, 'aria-valuenow': u.creditsUsed },
-      (() => { const s = h('span'); s.style.width = (u.creditsLimit ? Math.min(100, (u.creditsUsed / u.creditsLimit) * 100) : 100) + '%'; return s; })()),
-    h('p', { class: 'muted' }, t('usage.resets', { date: fmtDay(u.resetsAt) }), ' · ', t('usage.note')));
+/** Illustration of a finished analysis on the sign-in page. Static example content, hidden from screen readers. */
+function reportExcerpt() {
+  const row = (dim, score) => h('tr', null, h('td', null, t('dim.' + dim)), h('td', null, bar(score * 10)), h('td', null, score + '/10'));
+  return h('figure', { class: 'report', 'aria-hidden': 'true' },
+    h('div', { class: 'report-head' }, h('strong', null, t('auth.preview.idea')), h('span', null, t('auth.preview.label'))),
+    h('div', { class: 'report-body' },
+      h('div', { class: 'report-verdict' }, h('span', { class: 'muted' }, t('an.assessment')), h('span', { class: 'v' }, t('grade.needs_work'))),
+      h('table', null, h('tbody', null, row('customer_demand', 7), row('competition', 4), row('feasibility', 8))),
+      h('div', { class: 'finding' }, h('p', null, t('auth.preview.claim1'), h('sup', null, '1')), h('span', { class: 'badge ok' }, t('label.sourced'))),
+      h('div', { class: 'finding' }, h('p', null, t('auth.preview.claim2')), h('span', { class: 'badge warn' }, t('label.assumed')))),
+    h('div', { class: 'report-foot' }, t('auth.preview.foot')));
 }
 
 async function dashboardView() {
   shell(loading(), 'dash');
   const [ideas, usage] = await Promise.all([api('GET', '/ideas'), api('GET', '/usage')]);
-  state.usage = usage.usage;
+  const u = state.usage = usage.usage;
+  const usageLine = h('div', { class: 'usage-line', title: t('usage.resets', { date: fmtDay(u.resetsAt) }) },
+    h('span', { class: 'num' }, t('usage.line', { used: u.creditsUsed, limit: u.creditsLimit })),
+    bar(u.creditsLimit ? Math.min(100, (u.creditsUsed / u.creditsLimit) * 100) : 100));
   const list = ideas.ideas.length
-    ? h('div', { class: 'grid cols-2' }, ideas.ideas.map((i) =>
-        h('a', { class: 'card idea-card', href: `#/ideas/${i.id}` },
-          h('h2', null, i.title), h('p', null, i.description),
-          h('div', { class: 'row muted' }, h('span', null, t('dash.analysisCount', { n: i.analysisCount })), h('span', null, i.lastAnalysisAt ? t('dash.lastAnalysis', { date: fmtDate(i.lastAnalysisAt) }) : t('dash.never'))))))
-    : h('div', { class: 'card empty' }, h('h2', null, t('dash.empty.title')), h('p', { class: 'muted' }, t('dash.empty.text')), h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')));
+    ? h('div', { class: 'list' }, ideas.ideas.map((i) =>
+        h('a', { class: 'list-row', href: `#/ideas/${i.id}` },
+          h('div', null, h('div', { class: 'title' }, i.title), h('div', { class: 'desc' }, i.description)),
+          h('div', { class: 'meta' }, h('div', null, t('dash.analysisCount', { n: i.analysisCount })), h('div', null, i.lastAnalysisAt ? fmtDate(i.lastAnalysisAt) : t('dash.never'))))))
+    : h('div', { class: 'card empty' }, h('h2', null, t('dash.empty.title')), h('p', { class: 'muted' }, t('dash.empty.text')),
+        h('ol', null, h('li', null, t('auth.step1.title')), h('li', null, t('auth.step2.title')), h('li', null, t('auth.step3.title'))),
+        h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')));
   shell(h('div', { class: 'stack' },
-    h('div', { class: 'row between' }, h('h1', null, t('dash.title')), h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea'))),
-    usageCard(state.usage), list), 'dash');
+    h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('dash.title')), h('p', { class: 'muted' }, t('dash.subtitle'))),
+      h('div', { class: 'actions' }, usageLine, ideas.ideas.length ? h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')) : null)),
+    list), 'dash');
 }
 
 async function ideaFormView(id) {
@@ -193,7 +217,7 @@ async function workspaceView(id) {
           h('td', null, h('a', { href: `#/analyses/${a.id}` }, t('ws.open'))))))))
     : h('p', { class: 'muted' }, t('ws.noHistory'));
   shell(h('div', { class: 'stack' },
-    h('div', { class: 'row between' }, h('div', null, h('a', { href: '#/' }, '← ' + t('ws.back')), h('h1', null, idea.title), h('p', { class: 'muted' }, '🔒 ' + t('ws.private'))),
+    h('div', { class: 'row between' }, h('div', null, h('a', { href: '#/' }, '← ' + t('ws.back')), h('h1', null, idea.title), h('p', { class: 'muted' }, t('ws.private'))),
       h('div', { class: 'row' }, h('a', { class: 'btn', href: `#/ideas/${id}/edit` }, t('ws.edit')),
         h('button', { class: 'danger', onclick: async () => {
           if (!confirm(t('ws.deleteConfirm'))) return;
@@ -217,13 +241,13 @@ const extLink = (url, ...kids) => h('a', { href: url, target: '_blank', rel: 'no
 function claimList(claims, sourcesById) {
   return h('ul', { class: 'claims' }, claims.map((c) => h('li', null,
     h('span', { class: 'badge ' + (LABEL_KIND[c.label] || 'neutral') }, t('label.' + c.label)),
-    h('span', null, c.text),
-    (c.sourceIds || []).map((id) => {
-      const src = sourcesById[id];
-      const url = src && safeUrl(src.url);
-      return url ? h('span', { class: 'cite' }, extLink(url, '[' + id.slice(1) + ']')) : null;
-    }),
-    c.containsFigures && c.label === 'assumed' ? h('span', { class: 'badge bad', title: t('an.figures') }, '⚠ ' + t('an.figures')) : null)));
+    h('span', { class: 'claim-text' }, c.text,
+      (c.sourceIds || []).map((id) => {
+        const src = sourcesById[id];
+        const url = src && safeUrl(src.url);
+        return url ? h('span', { class: 'cite' }, ' ', extLink(url, '[' + id.slice(1) + ']')) : null;
+      }),
+      c.containsFigures && c.label === 'assumed' ? h('span', { class: 'figures' }, t('an.figures')) : null))));
 }
 
 function sourcesSection(sources) {
@@ -269,7 +293,7 @@ async function analysisView(id) {
         h('div', { class: 'why' }, s.explanation))))),
     section(t('an.market'), h('div', { class: 'grid cols-3' },
       [['an.targetAudience', r.market.targetAudience], ['an.competitors', r.market.competitors], ['an.trends', r.market.trends]].map(([k, c]) => h('div', null, h('h3', null, t(k)), claimList(c, sourcesById))))),
-    section(t('an.swot'), h('div', { class: 'grid cols-2' }, ['strengths', 'weaknesses', 'opportunities', 'threats'].map((k) => h('div', null, h('h3', null, t('swot.' + k)), claimList(r.swot[k], sourcesById))))),
+    section(t('an.swot'), h('div', { class: 'grid swot-grid' }, ['strengths', 'weaknesses', 'opportunities', 'threats'].map((k) => h('div', null, h('h3', null, t('swot.' + k)), claimList(r.swot[k], sourcesById))))),
     section(t('an.risks'), r.risks.map((x) => h('div', { class: 'risk' },
       h('div', { class: 'row' }, h('strong', null, t('risk.cat.' + x.category)), h('span', { class: 'badge ' + (x.level === 'high' ? 'bad' : x.level === 'medium' ? 'warn' : 'ok') }, t('risk.level.' + x.level))),
       h('p', null, x.description), h('p', { class: 'muted' }, t('an.mitigation') + ': ' + x.mitigation)))),
@@ -281,12 +305,77 @@ async function analysisView(id) {
     h('p', { class: 'muted' }, t('an.meta', { date: fmtDate(a.completedAt), provider: a.provider + (a.model ? '/' + a.model : ''), lang: a.outputLanguage, tokens: a.inputTokens + a.outputTokens }))), 'dash');
 }
 
+
+// ---------- public home page ----------
+function homeView() {
+  const sec = (cls, ...kids) => h('section', { class: 'home-sec ' + cls }, h('div', { class: 'wrap' }, ...kids));
+  const head = (title, text) => h('div', { class: 'sec-head' }, h('h2', null, title), text ? h('p', null, text) : null);
+  const ctas = () => h('div', { class: 'ctas' }, h('a', { class: 'btn primary large', href: '#/register' }, t('home.cta.start')), h('a', { class: 'btn large', href: '#/login' }, t('auth.login')));
+  const item = (title, text) => h('div', { class: 'item' }, h('h3', null, title), h('p', null, text));
+  const step = (n, title, text) => h('li', null, h('span', { class: 'step-n' }, n), h('h3', null, title), h('p', null, text));
+  const faq = (q, a) => h('details', null, h('summary', null, q), h('p', null, a));
+
+  shell(h('div', { class: 'home' },
+    h('section', { class: 'home-hero' }, h('div', { class: 'wrap hero-grid' },
+      h('div', null,
+        h('h1', null, t('home.hero.title')),
+        h('p', { class: 'hero-sub' }, t('home.hero.text')),
+        ctas(),
+        h('p', { class: 'hero-note' }, t('home.hero.note'))),
+      reportExcerpt())),
+
+    sec('how', head(t('home.how.title'), t('home.how.text')),
+      h('ol', { class: 'how-steps' },
+        step('01', t('home.how.1.title'), t('home.how.1.text')),
+        step('02', t('home.how.2.title'), t('home.how.2.text')),
+        step('03', t('home.how.3.title'), t('home.how.3.text')))),
+
+    sec('get', head(t('home.get.title'), t('home.get.text')),
+      h('div', { class: 'items' },
+        item(t('home.get.1.title'), t('home.get.1.text')),
+        item(t('home.get.2.title'), t('home.get.2.text')),
+        item(t('home.get.3.title'), t('home.get.3.text')),
+        item(t('home.get.4.title'), t('home.get.4.text')),
+        item(t('home.get.5.title'), t('home.get.5.text')),
+        item(t('home.get.6.title'), t('home.get.6.text')))),
+
+    sec('honest', h('div', { class: 'split' },
+      head(t('home.honest.title'), t('home.honest.text')),
+      h('ul', { class: 'rules' },
+        h('li', null, h('span', { class: 'badge ok' }, t('label.sourced')), h('p', null, t('home.honest.sourced'))),
+        h('li', null, h('span', { class: 'badge warn' }, t('label.assumed')), h('p', null, t('home.honest.assumed'))),
+        h('li', null, h('span', { class: 'badge neutral' }, t('home.honest.numbers.label')), h('p', null, t('home.honest.numbers'))),
+        h('li', null, h('span', { class: 'badge neutral' }, t('home.honest.tone.label')), h('p', null, t('home.honest.tone')))))),
+
+    sec('who', head(t('home.who.title')),
+      h('div', { class: 'items four' },
+        item(t('home.who.1.title'), t('home.who.1.text')),
+        item(t('home.who.2.title'), t('home.who.2.text')),
+        item(t('home.who.3.title'), t('home.who.3.text')),
+        item(t('home.who.4.title'), t('home.who.4.text')))),
+
+    sec('faq', h('div', { class: 'split' },
+      head(t('home.faq.title')),
+      h('div', { class: 'faq-list' },
+        faq(t('home.faq.1.q'), t('home.faq.1.a')),
+        faq(t('home.faq.2.q'), t('home.faq.2.a')),
+        faq(t('home.faq.3.q'), t('home.faq.3.a')),
+        faq(t('home.faq.4.q'), t('home.faq.4.a')),
+        faq(t('home.faq.5.q'), t('home.faq.5.a'))))),
+
+    sec('final', h('h2', null, t('home.final.title')), h('p', null, t('home.final.text')), ctas()),
+
+    h('footer', { class: 'home-foot' }, h('div', { class: 'wrap' },
+      h('span', null, t('app.name')), h('span', { class: 'muted' }, t('home.foot.note'))))), 'home');
+}
+
 // ---------- router ----------
 async function render() {
   clearTimeout(state.pollTimer);
   const hash = location.hash || '#/';
   try {
     if (!state.user) {
+      if (hash === '#/' || hash === '#') return homeView();
       authView(hash === '#/register' ? 'register' : 'login');
       if (hash !== '#/register' && hash !== '#/login') location.hash = '#/login';
       return;
