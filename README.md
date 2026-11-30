@@ -1,4 +1,4 @@
-# Idea Platform: working prototype
+# Nexora: working prototype
 
 Submit a business idea, get an AI analysis backed by web research with links to its sources, and keep everything in a private workspace.
 English by default, Turkish supported. One modular monolith, no external dependencies.

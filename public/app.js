@@ -80,7 +80,7 @@ function shell(content, active) {
       h('button', { class: 'ghost', onclick: async () => { await api('POST', '/auth/logout').catch(() => {}); state.user = null; location.hash = '#/login'; render(); } }, t('nav.logout')))),
     h('main', null, content));
 }
-const brand = () => h('a', { class: 'brand', href: '#/' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'IP'), h('span', { class: 'brand-name' }, t('app.name')));
+const brand = () => h('a', { class: 'brand', href: '#/' }, h('img', { class: 'brand-mark', src: '/logo-96.png', alt: '', width: 30, height: 30 }), h('span', { class: 'brand-name' }, t('app.name')));
 const loading = () => h('p', { class: 'muted', role: 'status' }, t('common.loading'));
 const alertBox = (kind, text) => h('div', { class: 'alert ' + kind, role: kind === 'error' ? 'alert' : 'note' }, text);
 
@@ -365,7 +365,7 @@ function homeView() {
       h('div', { class: 'final' }, h('h2', null, t('home.final.title')), h('p', null, t('home.final.text')), ctas()))),
 
     h('footer', { class: 'home-foot' }, h('div', { class: 'wrap' },
-      h('span', null, t('app.name')), h('span', null, t('home.foot.note'))))), 'home');
+      h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', null, t('home.foot.note'))))), 'home');
 }
 
 // ---------- router ----------
