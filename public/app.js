@@ -120,16 +120,22 @@ function authView(mode) {
       reportExcerpt()))), mode);
 }
 
-/** Illustration of a finished analysis on the sign-in page. Static example content, hidden from screen readers. */
-function reportExcerpt() {
-  const row = (dim, score) => h('tr', null, h('td', null, t('dim.' + dim)), h('td', null, bar(score * 10)), h('td', null, score + '/10'));
-  return h('figure', { class: 'report', 'aria-hidden': 'true' },
-    h('div', { class: 'report-head' }, h('strong', null, t('auth.preview.idea')), h('span', null, t('auth.preview.label'))),
+/** Illustration of a finished analysis (static example, hidden from screen readers). `wide` adds all six scores. */
+function reportExcerpt(wide = false) {
+  const row = (dim, score) => h('div', { class: 'r-score' }, h('span', null, t('dim.' + dim)), bar(score * 10), h('b', null, score));
+  const scores = wide
+    ? [['feasibility', 8], ['originality', 5], ['market_potential', 6], ['customer_demand', 7], ['competition', 4], ['scalability', 6]]
+    : [['customer_demand', 7], ['competition', 4], ['feasibility', 8]];
+  const finding = (key, label, kind, n) => h('div', { class: 'finding' },
+    h('span', { class: 'badge ' + kind }, t('label.' + label)), h('p', null, t(key), n ? h('sup', null, n) : null));
+  return h('figure', { class: 'report' + (wide ? ' wide' : ''), 'aria-hidden': 'true' },
+    h('div', { class: 'report-head' }, h('strong', null, t('auth.preview.idea')), h('span', { class: 'badge warn' }, t('grade.needs_work'))),
     h('div', { class: 'report-body' },
-      h('div', { class: 'report-verdict' }, h('span', { class: 'muted' }, t('an.assessment')), h('span', { class: 'v' }, t('grade.needs_work'))),
-      h('table', null, h('tbody', null, row('customer_demand', 7), row('competition', 4), row('feasibility', 8))),
-      h('div', { class: 'finding' }, h('p', null, t('auth.preview.claim1'), h('sup', null, '1')), h('span', { class: 'badge ok' }, t('label.sourced'))),
-      h('div', { class: 'finding' }, h('p', null, t('auth.preview.claim2')), h('span', { class: 'badge warn' }, t('label.assumed')))),
+      h('div', { class: 'r-col' }, h('p', { class: 'r-label' }, t('an.scorecard')), scores.map(([d, v]) => row(d, v))),
+      h('div', { class: 'r-col' }, h('p', { class: 'r-label' }, t('home.preview.findings')),
+        finding('auth.preview.claim1', 'sourced', 'ok', '1'),
+        finding('auth.preview.claim2', 'assumed', 'warn', null),
+        wide ? finding('home.preview.claim3', 'sourced', 'ok', '2') : null)),
     h('div', { class: 'report-foot' }, t('auth.preview.foot')));
 }
 
@@ -308,53 +314,45 @@ async function analysisView(id) {
 
 // ---------- public home page ----------
 function homeView() {
-  const sec = (cls, ...kids) => h('section', { class: 'home-sec ' + cls }, h('div', { class: 'wrap' }, ...kids));
-  const head = (title, text) => h('div', { class: 'sec-head' }, h('h2', null, title), text ? h('p', null, text) : null);
   const ctas = () => h('div', { class: 'ctas' }, h('a', { class: 'btn primary large', href: '#/register' }, t('home.cta.start')), h('a', { class: 'btn large', href: '#/login' }, t('auth.login')));
-  const item = (title, text) => h('div', { class: 'item' }, h('h3', null, title), h('p', null, text));
-  const step = (n, title, text) => h('li', null, h('span', { class: 'step-n' }, n), h('h3', null, title), h('p', null, text));
+  const head = (title, text) => h('div', { class: 'sec-head' }, h('h2', null, title), text ? h('p', null, text) : null);
+  const card = (n, title, text) => h('div', { class: 'feature' }, n ? h('span', { class: 'step-n' }, n) : null, h('h3', null, title), h('p', null, text));
   const faq = (q, a) => h('details', null, h('summary', null, q), h('p', null, a));
 
   shell(h('div', { class: 'home' },
-    h('section', { class: 'home-hero' }, h('div', { class: 'wrap hero-grid' },
-      h('div', null,
+    h('section', { class: 'home-hero' }, h('div', { class: 'wrap' },
+      h('div', { class: 'hero-copy reveal' },
         h('h1', null, t('home.hero.title')),
         h('p', { class: 'hero-sub' }, t('home.hero.text')),
         ctas(),
         h('p', { class: 'hero-note' }, t('home.hero.note'))),
-      reportExcerpt())),
+      h('div', { class: 'hero-shot reveal delay' }, reportExcerpt(true)))),
 
-    sec('how', head(t('home.how.title'), t('home.how.text')),
-      h('ol', { class: 'how-steps' },
-        step('01', t('home.how.1.title'), t('home.how.1.text')),
-        step('02', t('home.how.2.title'), t('home.how.2.text')),
-        step('03', t('home.how.3.title'), t('home.how.3.text')))),
+    h('section', { class: 'home-sec' }, h('div', { class: 'wrap' },
+      head(t('home.how.title'), t('home.how.text')),
+      h('div', { class: 'features three' },
+        card('1', t('home.how.1.title'), t('home.how.1.text')),
+        card('2', t('home.how.2.title'), t('home.how.2.text')),
+        card('3', t('home.how.3.title'), t('home.how.3.text'))))),
 
-    sec('get', head(t('home.get.title'), t('home.get.text')),
-      h('div', { class: 'items' },
-        item(t('home.get.1.title'), t('home.get.1.text')),
-        item(t('home.get.2.title'), t('home.get.2.text')),
-        item(t('home.get.3.title'), t('home.get.3.text')),
-        item(t('home.get.4.title'), t('home.get.4.text')),
-        item(t('home.get.5.title'), t('home.get.5.text')),
-        item(t('home.get.6.title'), t('home.get.6.text')))),
+    h('section', { class: 'home-sec tinted' }, h('div', { class: 'wrap' },
+      head(t('home.get.title'), t('home.get.text')),
+      h('div', { class: 'features three' },
+        card(null, t('home.get.1.title'), t('home.get.1.text')),
+        card(null, t('home.get.2.title'), t('home.get.2.text')),
+        card(null, t('home.get.3.title'), t('home.get.3.text')),
+        card(null, t('home.get.4.title'), t('home.get.4.text')),
+        card(null, t('home.get.5.title'), t('home.get.5.text')),
+        card(null, t('home.get.6.title'), t('home.get.6.text'))))),
 
-    sec('honest', h('div', { class: 'split' },
+    h('section', { class: 'home-sec' }, h('div', { class: 'wrap' },
       head(t('home.honest.title'), t('home.honest.text')),
-      h('ul', { class: 'rules' },
-        h('li', null, h('span', { class: 'badge ok' }, t('label.sourced')), h('p', null, t('home.honest.sourced'))),
-        h('li', null, h('span', { class: 'badge warn' }, t('label.assumed')), h('p', null, t('home.honest.assumed'))),
-        h('li', null, h('span', { class: 'badge neutral' }, t('home.honest.numbers.label')), h('p', null, t('home.honest.numbers'))),
-        h('li', null, h('span', { class: 'badge neutral' }, t('home.honest.tone.label')), h('p', null, t('home.honest.tone')))))),
+      h('div', { class: 'features three' },
+        h('div', { class: 'feature' }, h('span', { class: 'badge ok' }, t('label.sourced')), h('p', null, t('home.honest.sourced'))),
+        h('div', { class: 'feature' }, h('span', { class: 'badge warn' }, t('label.assumed')), h('p', null, t('home.honest.assumed'))),
+        h('div', { class: 'feature' }, h('span', { class: 'badge neutral' }, t('home.honest.numbers.label')), h('p', null, t('home.honest.numbers')))))),
 
-    sec('who', head(t('home.who.title')),
-      h('div', { class: 'items four' },
-        item(t('home.who.1.title'), t('home.who.1.text')),
-        item(t('home.who.2.title'), t('home.who.2.text')),
-        item(t('home.who.3.title'), t('home.who.3.text')),
-        item(t('home.who.4.title'), t('home.who.4.text')))),
-
-    sec('faq', h('div', { class: 'split' },
+    h('section', { class: 'home-sec tinted' }, h('div', { class: 'wrap narrow' },
       head(t('home.faq.title')),
       h('div', { class: 'faq-list' },
         faq(t('home.faq.1.q'), t('home.faq.1.a')),
@@ -363,10 +361,11 @@ function homeView() {
         faq(t('home.faq.4.q'), t('home.faq.4.a')),
         faq(t('home.faq.5.q'), t('home.faq.5.a'))))),
 
-    sec('final', h('h2', null, t('home.final.title')), h('p', null, t('home.final.text')), ctas()),
+    h('section', { class: 'home-sec' }, h('div', { class: 'wrap' },
+      h('div', { class: 'final' }, h('h2', null, t('home.final.title')), h('p', null, t('home.final.text')), ctas()))),
 
     h('footer', { class: 'home-foot' }, h('div', { class: 'wrap' },
-      h('span', null, t('app.name')), h('span', { class: 'muted' }, t('home.foot.note'))))), 'home');
+      h('span', null, t('app.name')), h('span', null, t('home.foot.note'))))), 'home');
 }
 
 // ---------- router ----------
