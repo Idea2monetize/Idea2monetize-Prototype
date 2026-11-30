@@ -1,6 +1,6 @@
 # Idea Platform: working prototype
 
-Submit a business idea, run an AI analysis, read structured results, and keep everything in a private workspace.
+Submit a business idea, get an AI analysis backed by web research with links to its sources, and keep everything in a private workspace.
 English by default, Turkish supported. One modular monolith, no external dependencies.
 
 ## Run it
@@ -19,15 +19,24 @@ Edit `.env`:
 ```
 AI_PROVIDER=anthropic
 ANTHROPIC_API_KEY=...        # stays on the server; the browser never sees it
-AI_MODEL=<model name from your provider console>
+AI_MODEL=claude-opus-5-5
 # optional: AI_MODEL_LIGHT / AI_MODEL_STANDARD / AI_MODEL_STRONG, and price variables (see .env.example)
 ```
-Then run the safe first check: `npm run ai:check` (sends nothing) and `npm run ai:check -- --yes --test-truncation` (sends up to 2 tiny requests).
+Then, in this order:
+1. `npm run ai:check` shows the plan and sends nothing.
+2. `npm run ai:check -- --yes --test-truncation --test-search` sends 3 tiny requests (a few cents).
+3. `npm run sample-run -- --yes` runs 8 sample ideas (5 English, 3 Turkish) through the full flow and prints time, tokens, cost and sources per idea. Expect roughly $0.30 to $0.60 per idea with `claude-opus-5-5`; try `-- --limit=1` first. Read the saved results in `data/samples/`.
+
 The Anthropic adapter is unit-tested with a fake HTTP client only. **It has not been run against the live API yet**; see `docs/STATUS.md`.
+
+### How an analysis works
+1. **Research** (web search, up to `RESEARCH_MAX_SEARCHES` searches): finds competitors, customer evidence, trends and regulations. The pages come from the search API itself, never from text the model wrote.
+2. **Analysis** (structured output: the answer is constrained to a JSON schema and validated again by code). Each claim may cite source ids. **Code** labels a claim *Sourced* only if it cites a page the research really returned; everything else is *Assumed*. Confidence is computed by code and is at most *Medium* without founder-verified evidence.
+If research fails, the analysis still runs without sources. Turn research off with `RESEARCH_ENABLED=0`.
 
 ## Tests
 ```bash
-npm test                     # 31 unit and API tests, no network needed, never calls a real AI provider
+npm test                     # 41 unit and API tests, no network needed, never calls a real AI provider
 node tests/e2e/smoke.cjs     # optional browser test (needs Playwright; see the file header)
 ```
 
@@ -50,6 +59,7 @@ public/                 the web UI (plain JavaScript) and translation files (loc
 tests/                  node:test suites
 docs/                   SPEC.md (product), DECISIONS.md, STATUS.md: the source of truth
 scripts/ai-check.ts     safe check of a real AI provider (see docs/STATUS.md)
+scripts/sample-run.ts   Phase 1b measurement: sample ideas through the real flow
 ```
 
 ## API (v1, JSON): the same one a mobile app will use

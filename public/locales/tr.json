@@ -56,7 +56,7 @@
   "status.running": "Çalışıyor",
   "status.completed": "Tamamlandı",
   "status.failed": "Başarısız",
-  "an.running": "Fikriniz analiz ediliyor. Bu bir dakika sürebilir.",
+  "an.running": "Fikriniz araştırılıyor ve analiz ediliyor. Bu birkaç dakika sürebilir.",
   "an.failed": "Analiz tamamlanamadı.",
   "an.refunded": "Analiz hakkınız iade edildi.",
   "an.mockBanner": "Çevrimdışı sahte (mock) sağlayıcıdan örnek çıktı. Bu, fikrinizin analizi DEĞİLDİR.",
@@ -65,7 +65,7 @@
   "an.assessment": "Genel değerlendirme",
   "an.whatWouldChange": "Bu değerlendirmeyi neler değiştirir",
   "an.scorecard": "Puan kartı",
-  "an.market": "Pazar (varsayımlar)",
+  "an.market": "Pazar",
   "an.targetAudience": "Hedef kitle",
   "an.competitors": "Rakipler",
   "an.trends": "Eğilimler",
@@ -130,5 +130,11 @@
   "err.missing_field": "Zorunlu bir alan eksik.",
   "err.not_found": "Bulunamadı.",
   "an.classification": "{type} · {sector}",
-  "fail.output_truncated": "Yapay zekâ yanıtı uzunluk sınırına ulaştığı için yarıda kesildi."
+  "fail.output_truncated": "Yapay zekâ yanıtı uzunluk sınırına ulaştığı için yarıda kesildi.",
+  "label.sourced": "Kaynaklı",
+  "an.sources": "Kaynaklar",
+  "an.sourcesNote": "Bu analiz sırasında web aramasıyla bulunan sayfalar. Bir ifadenin yanındaki numaralı bağlantı buraya işaret eder.",
+  "an.sourcedBanner": "“Kaynaklı” olarak işaretlenen ifadeler, araştırma sırasında bulunan bir web sayfasına dayanır. Kaynak bir ifadeyi destekler ama kanıtlamaz: bağlantıları açıp kontrol edin. “Varsayım” olarak işaretlenen her şey yapay zekânın akıl yürütmesidir.",
+  "an.researchFailed": "Web araştırması adımı başarısız oldu; bu analiz hiçbir kaynak kullanmıyor.",
+  "fail.refused": "Yapay zekâ bu fikri analiz etmeyi reddetti."
 }

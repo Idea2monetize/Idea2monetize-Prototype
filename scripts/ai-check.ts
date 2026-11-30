@@ -1,4 +1,4 @@
-// Usage: npm run ai:check [-- --yes] [-- --tier=light|standard|strong|all] [-- --test-truncation]
+// Usage: npm run ai:check [-- --yes] [-- --tier=light|standard|strong|all] [-- --test-truncation] [-- --test-search]
 // With a real provider this sends nothing until you add --yes. See docs/STATUS.md.
 import { loadConfig } from '../src/config.ts';
 import { createProvider } from '../src/app.ts';

@@ -3,16 +3,24 @@ import type { AiProvider, AiRequest, AiResponse } from '../types.ts';
 /**
  * Offline stand-in so the whole flow can be tried without a key or any cost.
  * Its output is generic sample text, NOT an analysis of the idea. The UI labels mock results as such.
+ * Its "research" returns placeholder sources on example.com, so the sourced-claim flow can be tested offline.
  */
 export function createMockProvider(opts: { delayMs?: number } = {}): AiProvider {
   return {
     name: 'mock',
     model: 'mock-1',
+    supportsWebSearch: true,
     async complete(req: AiRequest): Promise<AiResponse> {
       let text: string;
+      let extra: Partial<AiResponse> = {};
       if (req.task === 'ai-check') {
         // answers for `npm run ai:check` so the tool can be tried offline
         text = req.user.includes('numbers from 1 to 200') ? Array.from({ length: 200 }, (_, i) => i + 1).join('\n') : '{"ok":true}';
+        if (req.webSearch) extra = { sources: [MOCK_SOURCES[0]], webSearches: 1 };
+      } else if (req.webSearch) {
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+        text = 'Mock research notes (offline mock provider, no real search was made).\n- Placeholder finding about existing solutions. [S1]\n- Placeholder finding about the target customers. [S2]';
+        extra = { sources: MOCK_SOURCES.map((s) => ({ ...s })), webSearches: 2 };
       } else {
         if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
         const m = /<idea_data>([\s\S]*?)<\/idea_data>/.exec(req.user);
@@ -20,7 +28,7 @@ export function createMockProvider(opts: { delayMs?: number } = {}): AiProvider 
         try {
           if (m) title = String((JSON.parse(m[1]) as { title?: string }).title ?? title);
         } catch { /* keep default */ }
-        text = JSON.stringify(sample(title, req.language));
+        text = JSON.stringify(sample(title, req.language, /\[S1\]/.test(req.user)));
       }
       // Like a real model, the mock stops at the output-token limit and says so.
       let stopReason: AiResponse['stopReason'] = 'complete';
@@ -28,10 +36,15 @@ export function createMockProvider(opts: { delayMs?: number } = {}): AiProvider 
         text = text.slice(0, req.maxOutputTokens * 4);
         stopReason = 'truncated';
       }
-      return { text, inputTokens: Math.ceil((req.system.length + req.user.length) / 4), outputTokens: Math.ceil(text.length / 4), stopReason };
+      return { text, inputTokens: Math.ceil((req.system.length + req.user.length) / 4), outputTokens: Math.ceil(text.length / 4), stopReason, ...extra };
     },
   };
 }
+
+const MOCK_SOURCES = [
+  { url: 'https://example.com/mock-source-1', title: 'Mock source 1 (not a real search result)', citedText: 'Placeholder passage.' },
+  { url: 'https://example.com/mock-source-2', title: 'Mock source 2 (not a real search result)' },
+];
 
 const L = {
   en: {
@@ -60,16 +73,17 @@ const L = {
   },
 } as const;
 
-function sample(title: string, lang: 'en' | 'tr') {
+/** When research sources exist, the first claim of each list cites S1 (competitors cite S2), like a real answer would. */
+function sample(title: string, lang: 'en' | 'tr', withSources: boolean) {
   const t = L[lang];
-  const claims = (n: number) => Array.from({ length: n }, (_, i) => t.claim(i + 1));
+  const claims = (n: number, cite = 'S1') => Array.from({ length: n }, (_, i) => ({ text: t.claim(i + 1), source_ids: withSources && i === 0 ? [cite] : [] }));
   const dims = ['feasibility', 'originality', 'market_potential', 'customer_demand', 'competition', 'scalability'];
   return {
     classification: { type: 'other', sector: t.sector },
     summary: t.summary(title),
     assessment: { grade: 'needs_work', rationale: t.rationale, what_would_change: [...t.change] },
     scores: dims.map((d, i) => ({ dimension: d, score: 5 + (i % 3), explanation: t.expl })),
-    market: { target_audience: claims(2), competitors: claims(2), trends: claims(2) },
+    market: { target_audience: claims(2), competitors: claims(2, 'S2'), trends: claims(2) },
     swot: { strengths: claims(2), weaknesses: claims(2), opportunities: claims(2), threats: claims(2) },
     risks: ['business', 'financial', 'technical', 'market'].map((c, i) => ({ category: c, level: ['medium', 'high', 'low', 'medium'][i], description: t.risk, mitigation: t.mit })),
     uncertainties: [...t.unc],

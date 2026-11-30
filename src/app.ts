@@ -24,7 +24,7 @@ export function createProvider(cfg: Config): AiProvider {
     case 'mock':
       return createMockProvider({ delayMs: Number(process.env.MOCK_DELAY_MS ?? 1500) });
     case 'anthropic':
-      return createAnthropicProvider({ apiKey: cfg.ai.anthropicKey, model: cfg.ai.models.standard });
+      return createAnthropicProvider({ apiKey: cfg.ai.anthropicKey, model: cfg.ai.models.standard, effort: cfg.ai.effort });
     default:
       throw new Error(`Unknown AI_PROVIDER "${cfg.ai.provider}". Use "mock" or "anthropic".`);
   }

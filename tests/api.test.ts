@@ -62,8 +62,15 @@ test('analysis: end-to-end with the mock provider, history, usage, privacy', asy
     assert.equal(an.status, 'completed');
     assert.equal(an.provider, 'mock');
     assert.equal(an.result.scores.length, 6);
-    assert.ok(an.result.evidence.assumed > 0 && an.result.evidence.verified === 0, 'no sources => nothing verified');
-    assert.equal(an.result.confidence, 'low');
+    // the mock research returns 2 placeholder sources; the mock analysis cites one in the first claim of each list
+    assert.equal(an.result.research.status, 'done');
+    assert.deepEqual(an.result.sources.map((s: any) => s.id), ['S1', 'S2']);
+    assert.equal(an.result.evidence.sourced, 7); // first claim of each of the 7 lists
+    assert.equal(an.result.evidence.verified, 0, 'nothing is ever "verified" automatically');
+    assert.equal(an.result.market.competitors[0].label, 'sourced');
+    assert.deepEqual(an.result.market.competitors[0].sourceIds, ['S2']);
+    assert.equal(an.result.market.competitors[1].label, 'assumed');
+    assert.equal(an.result.confidence, 'medium', 'half the claims are sourced: medium at most');
     assert.equal(an.ideaSnapshot.title, IDEA.title);
     // history
     const hist = await api(app, 'GET', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token });
@@ -77,8 +84,89 @@ test('analysis: end-to-end with the mock provider, history, usage, privacy', asy
     // the idea listing shows analysis count
     assert.equal((await api(app, 'GET', '/api/v1/ideas', { token: a.token })).json.ideas[0].analysisCount, 1);
     // usage was recorded
-    const ev = app.db.prepare('SELECT COUNT(*) AS n FROM usage_events WHERE analysis_id = ?').get(an.id) as { n: number };
-    assert.equal(ev.n, 1);
+    const ev = app.db.prepare('SELECT task FROM usage_events WHERE analysis_id = ? ORDER BY created_at').all(an.id) as { task: string }[];
+    assert.deepEqual(ev.map((e) => e.task), ['research', 'analysis']);
+  } finally { await app.close(); }
+});
+
+test('analysis: with research switched off, nothing is sourced and confidence stays low', async () => {
+  const app = await startApp({ RESEARCH_ENABLED: '0' });
+  try {
+    const a = await registerUser(app);
+    const idea = await createIdea(app, a.token);
+    const s = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
+    await app.analysis.idle();
+    const r = (await api(app, 'GET', `/api/v1/analyses/${s.json.analysis.id}`, { token: a.token })).json.analysis.result;
+    assert.equal(r.research.status, 'off');
+    assert.deepEqual(r.sources, []);
+    assert.equal(r.evidence.sourced, 0);
+    assert.equal(r.confidence, 'low');
+    assert.equal((app.db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n, 1);
+  } finally { await app.close(); }
+});
+
+test('analysis: a failed research step does not fail the analysis; it runs without sources', async () => {
+  const mock = createMockProvider();
+  const noSearch = { ...mock, name: 'nosearch', complete: async (req: any, sig: AbortSignal) => { if (req.webSearch) throw new Error('search down'); return mock.complete(req, sig); } };
+  const app = await startApp({}, noSearch);
+  try {
+    const a = await registerUser(app);
+    const idea = await createIdea(app, a.token);
+    const s = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
+    await app.analysis.idle();
+    const an = (await api(app, 'GET', `/api/v1/analyses/${s.json.analysis.id}`, { token: a.token })).json.analysis;
+    assert.equal(an.status, 'completed');
+    assert.equal(an.result.research.status, 'failed');
+    assert.equal(an.result.evidence.sourced, 0);
+    assert.equal(an.creditCharged, 1);
+  } finally { await app.close(); }
+});
+
+test('analysis: the analysis request carries the JSON schema and the research sources', async () => {
+  const mock = createMockProvider();
+  const reqs: any[] = [];
+  const spy = { ...mock, name: 'spy', complete: async (req: any, sig: AbortSignal) => { reqs.push(req); return mock.complete(req, sig); } };
+  const app = await startApp({ RESEARCH_MAX_SEARCHES: '3' }, spy);
+  try {
+    const a = await registerUser(app);
+    const idea = await createIdea(app, a.token);
+    await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
+    await app.analysis.idle();
+    assert.deepEqual(reqs.map((r) => r.task), ['research', 'analysis']);
+    assert.deepEqual(reqs[0].webSearch, { maxUses: 3 });
+    assert.equal(reqs[0].jsonSchema, undefined);
+    assert.equal(reqs[1].webSearch, undefined);
+    assert.equal(reqs[1].jsonSchema.type, 'object');
+    assert.match(reqs[1].user, /<research>[\s\S]*\[S1\] Mock source 1[\s\S]*\(https:\/\/example\.com\/mock-source-1\)/);
+  } finally { await app.close(); }
+});
+
+test('refusal: a declined analysis fails as "refused", is not retried and is refunded', async () => {
+  let calls = 0;
+  const refusing = { name: 'refusing', model: 'x', complete: async () => { calls++; return { text: '', inputTokens: 50, outputTokens: 0, stopReason: 'refused' as const }; } };
+  const app = await startApp({}, refusing);
+  try {
+    const a = await registerUser(app);
+    const idea = await createIdea(app, a.token);
+    const s = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
+    await app.analysis.idle();
+    const an = (await api(app, 'GET', `/api/v1/analyses/${s.json.analysis.id}`, { token: a.token })).json.analysis;
+    assert.equal(calls, 1);
+    assert.equal(an.errorCode, 'refused');
+    assert.equal(an.creditCharged, 0);
+    assert.deepEqual((app.db.prepare('SELECT outcome FROM usage_events').all() as { outcome: string }[]).map((e) => e.outcome), ['refused']);
+  } finally { await app.close(); }
+});
+
+test('cost estimate of an analysis includes web searches', async () => {
+  const app = await startApp({ AI_PRICE_INPUT_PER_MTOK: '0', AI_PRICE_OUTPUT_PER_MTOK: '0', AI_PRICE_PER_WEB_SEARCH: '0.01' });
+  try {
+    const a = await registerUser(app);
+    const idea = await createIdea(app, a.token);
+    const s = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
+    await app.analysis.idle();
+    const an = (await api(app, 'GET', `/api/v1/analyses/${s.json.analysis.id}`, { token: a.token })).json.analysis;
+    assert.equal(an.costEstimate, 0.02, 'the mock research makes 2 searches');
   } finally { await app.close(); }
 });
 
@@ -179,6 +267,8 @@ test('security: foreign Origin rejected, rate limit, JSON only, security headers
     const u = await registerUser(app);
     const csrf = await api(app, 'POST', '/api/v1/ideas', { token: u.token, body: IDEA, headers: { origin: 'https://evil.example' } });
     assert.equal(csrf.status, 403);
+    const nullOrigin = await api(app, 'POST', '/api/v1/ideas', { token: u.token, body: IDEA, headers: { origin: 'null' } });
+    assert.equal(nullOrigin.status, 403, 'an unparseable Origin is rejected, not a server error');
     const form = await fetch(app.base + '/api/v1/ideas', { method: 'POST', headers: { authorization: `Bearer ${u.token}`, 'content-type': 'text/plain' }, body: 'x' });
     assert.equal(form.status, 415);
     const res = await fetch(app.base + '/api/v1/health');
@@ -236,11 +326,12 @@ test('UI text: every translation key used by app.js exists in both languages', a
   for (const x of IDEA_TYPES) used.add('type.' + x);
   for (const x of RISK_CATEGORIES) used.add('risk.cat.' + x);
   for (const x of RISK_LEVELS) used.add('risk.level.' + x);
-  for (const x of ['verified', 'assumed', 'missing']) used.add('label.' + x);
+  const { LABELS } = await import('../src/modules/analysis/schema.ts');
+  for (const x of LABELS) used.add('label.' + x);
   for (const x of ['low', 'medium', 'high']) used.add('conf.' + x);
   for (const x of ['queued', 'running', 'completed', 'failed']) used.add('status.' + x);
   for (const x of ['strengths', 'weaknesses', 'opportunities', 'threats']) used.add('swot.' + x);
-  for (const x of ['provider_error', 'invalid_output', 'output_truncated', 'ai_capacity_reached', 'analysis_budget_exceeded', 'interrupted']) used.add('fail.' + x);
+  for (const x of ['provider_error', 'invalid_output', 'output_truncated', 'refused', 'ai_capacity_reached', 'analysis_budget_exceeded', 'interrupted']) used.add('fail.' + x);
   for (const x of ['invalid_login', 'email_taken', 'invalid_email', 'password_length', 'monthly_limit_reached', 'analysis_in_progress', 'ai_capacity_reached', 'rate_limited', 'not_found']) used.add('err.' + x);
   const en = JSON.parse(readFileSync(new URL('../public/locales/en.json', import.meta.url), 'utf8'));
   const tr = JSON.parse(readFileSync(new URL('../public/locales/tr.json', import.meta.url), 'utf8'));

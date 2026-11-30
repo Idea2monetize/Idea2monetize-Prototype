@@ -35,6 +35,15 @@ function parseCookies(h: string | undefined): Record<string, string> {
   return out;
 }
 
+/** Host part of an Origin header, or null when it is not a URL (browsers send "null" from sandboxed pages). */
+function originHost(origin: string): string | null {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return null;
+  }
+}
+
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -101,7 +110,7 @@ export function createHandler(deps: AppDeps) {
       // CSRF defence: SameSite=Lax cookie + JSON-only bodies + same-origin check on state-changing requests.
       if (method !== 'GET') {
         const origin = req.headers.origin;
-        if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, 'bad_origin');
+        if (origin && originHost(origin) !== req.headers.host) throw new HttpError(403, 'bad_origin');
       }
       const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE];
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];

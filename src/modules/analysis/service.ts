@@ -6,8 +6,10 @@ import type { IdeasService, Idea } from '../ideas/service.ts';
 import type { UsageService } from '../usage/service.ts';
 import { AiGateway, GatewayError, newBudget } from '../ai/gateway.ts';
 import { toLocale, type Locale } from '../i18n/index.ts';
-import { buildPrompt, PROMPT_VERSION } from './prompt.ts';
-import { validateAnalysis, type AnalysisResult } from './schema.ts';
+import { buildPrompt, buildResearchPrompt, PROMPT_VERSION } from './prompt.ts';
+import { validateAnalysis, ANALYSIS_JSON_SCHEMA, type AnalysisResult, type Source } from './schema.ts';
+
+const MAX_NOTES_CHARS = 12_000;
 
 export interface AnalysisDto {
   id: string; ideaId: string; status: string; outputLanguage: string; ideaSnapshot: Idea | null;
@@ -75,12 +77,34 @@ export class AnalysisService {
     const idea = JSON.parse(row.idea_snapshot) as Idea;
     const lang = toLocale(row.output_language);
     this.db.prepare("UPDATE analyses SET status='running' WHERE id=?").run(id);
-    const budget = newBudget(row.user_id, id, this.cfg.limits.maxOutputTokensPerAnalysis);
+    const limits = this.cfg.limits;
+    const doResearch = this.cfg.research.enabled && this.gateway.canResearch;
+    const budget = newBudget(row.user_id, id, limits.maxOutputTokensPerAnalysis + (doResearch ? this.cfg.research.maxOutputTokens : 0));
     try {
-      const { system, user } = buildPrompt(idea, lang);
+      // Step 1: web research. If it fails, the analysis still runs, without sources (every claim then "assumed").
+      let sources: Source[] = [];
+      let notes = '';
+      let research: AnalysisResult['research'] = { status: 'off', searches: 0 };
+      if (doResearch) {
+        try {
+          const p = buildResearchPrompt(idea);
+          const r = await this.gateway.runResearch({ ...p, language: lang, maxOutputTokens: this.cfg.research.maxOutputTokens, maxSearches: this.cfg.research.maxSearches, budget });
+          sources = r.sources.map((x, i) => ({ id: `S${i + 1}`, url: x.url, title: x.title }));
+          notes = r.notes.slice(0, MAX_NOTES_CHARS);
+          research = { status: 'done', searches: budget.webSearches };
+        } catch (e) {
+          if (e instanceof GatewayError && e.code === 'ai_capacity_reached') throw e;
+          research = { status: 'failed', searches: budget.webSearches };
+          console.error(JSON.stringify({ level: 'warn', msg: 'research_failed', id, code: e instanceof GatewayError ? e.code : 'internal_error' }));
+        }
+      }
+      // Step 2: the structured analysis, constrained to the JSON schema and validated again by code.
+      const { system, user } = buildPrompt(idea, lang, { notes, sources });
       const result = await this.gateway.runStructured({
-        task: 'analysis', system, user, language: lang, maxOutputTokens: this.cfg.limits.maxOutputTokensPerAnalysis, budget, validate: validateAnalysis,
+        task: 'analysis', system, user, language: lang, maxOutputTokens: limits.maxOutputTokensPerAnalysis, budget,
+        jsonSchema: ANALYSIS_JSON_SCHEMA, validate: (raw) => validateAnalysis(raw, sources),
       });
+      result.research = research;
       this.db
         .prepare("UPDATE analyses SET status='completed', result=?, input_tokens=?, output_tokens=?, cost_estimate=?, completed_at=? WHERE id=?")
         .run(JSON.stringify(result), budget.usedInput, budget.usedOutput, budget.cost, nowIso(), id);

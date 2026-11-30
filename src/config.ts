@@ -38,6 +38,13 @@ function tierPrices(): Record<Tier, Price | null> {
   return out;
 }
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function effort(): string {
+  const v = process.env.AI_EFFORT ?? 'medium';
+  if (v !== '' && !EFFORTS.includes(v)) throw new Error(`Invalid value for AI_EFFORT: ${v} (use ${EFFORTS.join(', ')} or leave empty)`);
+  return v;
+}
+
 export function loadConfig(overrides: Record<string, string> = {}) {
   const saved = { ...process.env };
   Object.assign(process.env, overrides);
@@ -51,11 +58,22 @@ export function loadConfig(overrides: Record<string, string> = {}) {
         models: tierModels(),
         prices: tierPrices(),
         anthropicKey: process.env.ANTHROPIC_API_KEY || '',
-        timeoutMs: int('AI_TIMEOUT_MS', 120_000),
+        // How hard the model thinks (low|medium|high|xhigh|max). Empty = the model's own default.
+        effort: effort(),
+        // USD per web search (Anthropic: $10 per 1,000). Only used when token prices are set.
+        pricePerWebSearch: optNum('AI_PRICE_PER_WEB_SEARCH') ?? 0.01,
+        timeoutMs: int('AI_TIMEOUT_MS', 300_000),
+      },
+      research: {
+        // Web research before the analysis, so claims can cite real sources. Needs a provider with web search.
+        enabled: process.env.RESEARCH_ENABLED !== '0',
+        maxSearches: int('RESEARCH_MAX_SEARCHES', 5),
+        maxOutputTokens: int('MAX_OUTPUT_TOKENS_PER_RESEARCH', 8000),
       },
       limits: {
         freeAnalysesPerMonth: int('FREE_ANALYSES_PER_MONTH', 3),
-        maxOutputTokensPerAnalysis: int('MAX_OUTPUT_TOKENS_PER_ANALYSIS', 4000),
+        // The model's thinking counts toward this limit too, so it is much larger than the JSON itself.
+        maxOutputTokensPerAnalysis: int('MAX_OUTPUT_TOKENS_PER_ANALYSIS', 16000),
         maxInputCharsPerIdea: int('MAX_INPUT_CHARS_PER_IDEA', 6000),
         globalDailyTokenLimit: int('GLOBAL_DAILY_TOKEN_LIMIT', 500_000),
         maxRequestsPerMinute: int('MAX_REQUESTS_PER_MINUTE', 120),

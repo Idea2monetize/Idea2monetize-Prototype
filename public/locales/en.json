@@ -56,7 +56,7 @@
   "status.running": "Running",
   "status.completed": "Completed",
   "status.failed": "Failed",
-  "an.running": "Analysing your idea. This can take a minute.",
+  "an.running": "Researching and analysing your idea. This can take a few minutes.",
   "an.failed": "The analysis could not be completed.",
   "an.refunded": "Your credit was returned.",
   "an.mockBanner": "Sample output from the offline mock provider. This is NOT an analysis of your idea.",
@@ -65,7 +65,7 @@
   "an.assessment": "Overall assessment",
   "an.whatWouldChange": "What would change this assessment",
   "an.scorecard": "Scorecard",
-  "an.market": "Market (assumptions)",
+  "an.market": "Market",
   "an.targetAudience": "Target audience",
   "an.competitors": "Competitors",
   "an.trends": "Trends",
@@ -130,5 +130,11 @@
   "err.missing_field": "A required field is missing.",
   "err.not_found": "Not found.",
   "an.classification": "{type} · {sector}",
-  "fail.output_truncated": "The AI's answer was cut off because it reached the length limit."
+  "fail.output_truncated": "The AI's answer was cut off because it reached the length limit.",
+  "label.sourced": "Sourced",
+  "an.sources": "Sources",
+  "an.sourcesNote": "Pages found by web search during this analysis. A numbered link next to a statement points here.",
+  "an.sourcedBanner": "Statements marked “Sourced” cite a web page found during research. A source supports a statement but does not prove it: open the links and check. Everything marked “Assumed” is AI reasoning.",
+  "an.researchFailed": "The web research step failed, so this analysis uses no sources.",
+  "fail.refused": "The AI declined to analyse this idea."
 }

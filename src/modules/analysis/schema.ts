@@ -5,10 +5,18 @@ export const IDEA_TYPES = ['b2b', 'b2c', 'c2c', 'other'] as const;
 export const RISK_CATEGORIES = ['business', 'financial', 'technical', 'market', 'legal'] as const;
 export const RISK_LEVELS = ['low', 'medium', 'high'] as const;
 
-export type Label = 'verified' | 'assumed' | 'missing';
-export interface Claim { text: string; label: Label; containsFigures: boolean }
+/**
+ * sourced  = the claim cites at least one page that the web search really returned (checked by code).
+ * assumed  = the model's own reasoning, no source.
+ * verified = reserved for evidence the founder confirmed (e.g. interviews); never set automatically.
+ * missing  = reserved.
+ */
+export type Label = 'verified' | 'sourced' | 'assumed' | 'missing';
+export const LABELS: Label[] = ['verified', 'sourced', 'assumed', 'missing'];
+export interface Claim { text: string; label: Label; containsFigures: boolean; sourceIds: string[] }
+export interface Source { id: string; url: string; title: string }
 export interface AnalysisResult {
-  schemaVersion: 1;
+  schemaVersion: 2;
   classification: { type: (typeof IDEA_TYPES)[number]; sector: string };
   summary: string;
   assessment: { grade: (typeof GRADES)[number]; rationale: string; whatWouldChange: string[] };
@@ -18,10 +26,36 @@ export interface AnalysisResult {
   risks: { category: (typeof RISK_CATEGORIES)[number]; level: (typeof RISK_LEVELS)[number]; description: string; mitigation: string }[];
   uncertainties: string[];
   questionsToValidate: string[];
+  /** Pages found by the research step. Claims refer to them by id. */
+  sources: Source[];
+  /** Whether web research ran for this analysis (set by the analysis service). */
+  research: { status: 'done' | 'failed' | 'off'; searches: number };
   /** Computed by code from the claims above. */
-  evidence: { verified: number; assumed: number; missing: number; figuresUnsourced: number };
+  evidence: { verified: number; sourced: number; assumed: number; missing: number; figuresUnsourced: number };
   confidence: 'low' | 'medium' | 'high';
 }
+
+/**
+ * JSON schema sent to the provider as a structured-output constraint, so the answer always has this shape.
+ * Length and range limits are not expressible there; validateAnalysis() still checks and clamps everything.
+ */
+const strArr = { type: 'array', items: { type: 'string' } };
+const claimArr = {
+  type: 'array',
+  items: { type: 'object', additionalProperties: false, required: ['text', 'source_ids'], properties: { text: { type: 'string' }, source_ids: strArr } },
+};
+const obj = (properties: Record<string, unknown>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+export const ANALYSIS_JSON_SCHEMA: Record<string, unknown> = obj({
+  classification: obj({ type: { type: 'string', enum: [...IDEA_TYPES] }, sector: { type: 'string' } }),
+  summary: { type: 'string' },
+  assessment: obj({ grade: { type: 'string', enum: [...GRADES] }, rationale: { type: 'string' }, what_would_change: strArr }),
+  scores: { type: 'array', items: obj({ dimension: { type: 'string', enum: [...DIMENSIONS] }, score: { type: 'integer' }, explanation: { type: 'string' } }) },
+  market: obj({ target_audience: claimArr, competitors: claimArr, trends: claimArr }),
+  swot: obj({ strengths: claimArr, weaknesses: claimArr, opportunities: claimArr, threats: claimArr }),
+  risks: { type: 'array', items: obj({ category: { type: 'string', enum: [...RISK_CATEGORIES] }, level: { type: 'string', enum: [...RISK_LEVELS] }, description: { type: 'string' }, mitigation: { type: 'string' } }) },
+  uncertainties: strArr,
+  questions_to_validate: strArr,
+});
 
 export class SchemaError extends Error {}
 
@@ -42,9 +76,20 @@ function oneOf<T extends readonly string[]>(v: unknown, allowed: T, path: string
   if (typeof v !== 'string' || !(allowed as readonly string[]).includes(v)) return fail(path, `must be one of ${allowed.join('|')}`);
   return v as T[number];
 }
-// No external sources are consulted in the prototype, so EVERY claim is "assumed" regardless of what the model says.
-function claims(v: unknown, path: string): Claim[] {
-  return strList(v, path, 6, 400).map((text) => ({ text, label: 'assumed' as const, containsFigures: hasFigures(text) }));
+/**
+ * A claim is "sourced" only if it cites an id of a page the search really returned; unknown ids are dropped.
+ * The model cannot set a label itself. A plain string (no source_ids) is accepted and treated as assumed.
+ */
+function claims(v: unknown, path: string, known: Set<string>): Claim[] {
+  if (!Array.isArray(v)) return fail(path, 'must be an array');
+  return v.slice(0, 6).map((x, i) => {
+    const p = `${path}[${i}]`;
+    const text = str(isObj(x) ? x.text : x, isObj(x) ? `${p}.text` : p, 400);
+    const raw = isObj(x) ? x.source_ids : undefined;
+    if (raw !== undefined && !Array.isArray(raw)) fail(`${p}.source_ids`, 'must be an array');
+    const sourceIds = [...new Set(((raw as unknown[] | undefined) ?? []).filter((id): id is string => typeof id === 'string' && known.has(id)))].slice(0, 5);
+    return { text, label: sourceIds.length ? 'sourced' as const : 'assumed' as const, containsFigures: hasFigures(text), sourceIds };
+  });
 }
 
 /**
@@ -56,7 +101,9 @@ export function hasFigures(text: string): boolean {
   return /\d[\d.,]*\s?(%|percent|yüzde)|[$€£₺]\s?\d|\d\s?(million|billion|trillion|k\b|milyon|milyar|bin\b)|\b\d{2,}(?:[.,]\d+)*\b|\b\d+[.,]\d+\b/i.test(t);
 }
 
-export function validateAnalysis(raw: unknown): AnalysisResult {
+/** `sources` are the pages from the research step (empty when no research ran). */
+export function validateAnalysis(raw: unknown, sources: Source[] = []): AnalysisResult {
+  const known = new Set(sources.map((x) => x.id));
   if (!isObj(raw)) return fail('root', 'must be an object');
   const cls = raw.classification;
   if (!isObj(cls)) return fail('classification', 'must be an object');
@@ -82,28 +129,34 @@ export function validateAnalysis(raw: unknown): AnalysisResult {
     };
   });
   const result: AnalysisResult = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     classification: { type: oneOf(cls.type, IDEA_TYPES, 'classification.type'), sector: str(cls.sector, 'classification.sector', 120) },
     summary: str(raw.summary, 'summary', 1200),
     assessment: { grade: oneOf(asm.grade, GRADES, 'assessment.grade'), rationale: str(asm.rationale, 'assessment.rationale', 1200), whatWouldChange: strList(asm.what_would_change, 'assessment.what_would_change', 5, 300) },
     scores: DIMENSIONS.map((d) => scores.find((s) => s.dimension === d)!),
-    market: { targetAudience: claims(market.target_audience, 'market.target_audience'), competitors: claims(market.competitors, 'market.competitors'), trends: claims(market.trends, 'market.trends') },
-    swot: { strengths: claims(swot.strengths, 'swot.strengths'), weaknesses: claims(swot.weaknesses, 'swot.weaknesses'), opportunities: claims(swot.opportunities, 'swot.opportunities'), threats: claims(swot.threats, 'swot.threats') },
+    market: { targetAudience: claims(market.target_audience, 'market.target_audience', known), competitors: claims(market.competitors, 'market.competitors', known), trends: claims(market.trends, 'market.trends', known) },
+    swot: { strengths: claims(swot.strengths, 'swot.strengths', known), weaknesses: claims(swot.weaknesses, 'swot.weaknesses', known), opportunities: claims(swot.opportunities, 'swot.opportunities', known), threats: claims(swot.threats, 'swot.threats', known) },
     risks,
     uncertainties: strList(raw.uncertainties, 'uncertainties', 8, 300),
     questionsToValidate: strList(raw.questions_to_validate, 'questions_to_validate', 8, 300),
-    evidence: { verified: 0, assumed: 0, missing: 0, figuresUnsourced: 0 },
+    sources,
+    research: { status: 'off', searches: 0 },
+    evidence: { verified: 0, sourced: 0, assumed: 0, missing: 0, figuresUnsourced: 0 },
     confidence: 'low',
   };
   const all = [...Object.values(result.market), ...Object.values(result.swot)].flat();
   result.evidence = {
     verified: all.filter((c) => c.label === 'verified').length,
+    sourced: all.filter((c) => c.label === 'sourced').length,
     assumed: all.filter((c) => c.label === 'assumed').length,
     missing: all.filter((c) => c.label === 'missing').length,
-    figuresUnsourced: all.filter((c) => c.containsFigures && c.label !== 'verified').length,
+    figuresUnsourced: all.filter((c) => c.containsFigures && c.label === 'assumed').length,
   };
-  // Confidence is derived from evidence, not self-reported by the model.
-  const share = all.length ? result.evidence.verified / all.length : 0;
-  result.confidence = share >= 0.7 ? 'high' : share >= 0.35 ? 'medium' : 'low';
+  // Confidence is derived from evidence, not self-reported by the model. A web source supports a claim but is not
+  // proof, so sourced claims can lift confidence to "medium" at most; "high" needs founder-verified evidence.
+  const n = all.length || 1;
+  const verifiedShare = result.evidence.verified / n;
+  const backedShare = (result.evidence.verified + result.evidence.sourced) / n;
+  result.confidence = verifiedShare >= 0.7 ? 'high' : backedShare >= 0.5 ? 'medium' : 'low';
   return result;
 }

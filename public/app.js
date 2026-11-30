@@ -195,7 +195,11 @@ async function workspaceView(id) {
   shell(h('div', { class: 'stack' },
     h('div', { class: 'row between' }, h('div', null, h('a', { href: '#/' }, '← ' + t('ws.back')), h('h1', null, idea.title), h('p', { class: 'muted' }, '🔒 ' + t('ws.private'))),
       h('div', { class: 'row' }, h('a', { class: 'btn', href: `#/ideas/${id}/edit` }, t('ws.edit')),
-        h('button', { class: 'danger', onclick: async () => { if (confirm(t('ws.deleteConfirm'))) { await api('DELETE', '/ideas/' + id); location.hash = '#/'; } } }, t('ws.delete')))),
+        h('button', { class: 'danger', onclick: async () => {
+          if (!confirm(t('ws.deleteConfirm'))) return;
+          err.replaceChildren();
+          try { await api('DELETE', '/ideas/' + id); location.hash = '#/'; } catch (ex) { err.append(alertBox('error', errText(ex))); }
+        } }, t('ws.delete')))),
     h('div', { class: 'grid cols-2' },
       h('div', { class: 'card' }, h('h2', null, t('ws.details')), details),
       h('div', { class: 'card' }, h('h2', null, t('ws.run')), err,
@@ -204,11 +208,29 @@ async function workspaceView(id) {
     h('div', { class: 'card' }, h('h2', null, t('ws.history')), history)), 'dash');
 }
 
-function claimList(claims) {
+const LABEL_KIND = { verified: 'ok', sourced: 'ok', assumed: 'warn', missing: 'neutral' };
+// Only http(s) links are ever rendered, and they open in a new tab without access to this page.
+const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null);
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const extLink = (url, ...kids) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, ...kids);
+
+function claimList(claims, sourcesById) {
   return h('ul', { class: 'claims' }, claims.map((c) => h('li', null,
-    h('span', { class: 'badge ' + (c.label === 'verified' ? 'ok' : c.label === 'assumed' ? 'warn' : 'neutral') }, t('label.' + c.label)),
+    h('span', { class: 'badge ' + (LABEL_KIND[c.label] || 'neutral') }, t('label.' + c.label)),
     h('span', null, c.text),
-    c.containsFigures && c.label !== 'verified' ? h('span', { class: 'badge bad', title: t('an.figures') }, '⚠ ' + t('an.figures')) : null)));
+    (c.sourceIds || []).map((id) => {
+      const src = sourcesById[id];
+      const url = src && safeUrl(src.url);
+      return url ? h('span', { class: 'cite' }, extLink(url, '[' + id.slice(1) + ']')) : null;
+    }),
+    c.containsFigures && c.label === 'assumed' ? h('span', { class: 'badge bad', title: t('an.figures') }, '⚠ ' + t('an.figures')) : null)));
+}
+
+function sourcesSection(sources) {
+  const usable = sources.filter((s) => safeUrl(s.url));
+  if (!usable.length) return null;
+  return h('div', { class: 'card' }, h('h2', null, t('an.sources')), h('p', { class: 'muted' }, t('an.sourcesNote')),
+    h('ol', { class: 'sources' }, usable.map((s) => h('li', null, extLink(s.url, s.title), ' ', h('span', { class: 'muted' }, hostOf(s.url))))));
 }
 
 async function analysisView(id) {
@@ -226,12 +248,16 @@ async function analysisView(id) {
     return;
   }
   const r = a.result;
+  const sources = r.sources || []; // analyses made before research existed have no sources
+  const sourcesById = Object.fromEntries(sources.map((s) => [s.id, s]));
+  const research = r.research || { status: 'off' };
   const section = (title, ...kids) => h('div', { class: 'card' }, h('h2', null, title), ...kids);
   shell(h('div', { class: 'stack' },
     back,
     h('h1', null, a.ideaSnapshot.title),
     a.provider === 'mock' ? alertBox('warn', t('an.mockBanner')) : null,
-    r.evidence.verified === 0 ? alertBox('warn', t('an.unverifiedBanner')) : null,
+    research.status === 'failed' ? alertBox('warn', t('an.researchFailed')) : null,
+    sources.length ? alertBox('info', t('an.sourcedBanner')) : alertBox('warn', t('an.unverifiedBanner')),
     section(t('an.assessment'),
       h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[r.assessment.grade] }, t('grade.' + r.assessment.grade)),
         h('span', { class: 'muted' }, t('an.classification', { type: t('type.' + r.classification.type), sector: r.classification.sector }), ' · ', t('an.confidence', { level: t('conf.' + r.confidence) }))),
@@ -242,14 +268,15 @@ async function analysisView(id) {
         h('div', { class: 'bar' }, (() => { const b = h('span'); b.style.width = s.score * 10 + '%'; return b; })()),
         h('div', { class: 'why' }, s.explanation))))),
     section(t('an.market'), h('div', { class: 'grid cols-3' },
-      [['an.targetAudience', r.market.targetAudience], ['an.competitors', r.market.competitors], ['an.trends', r.market.trends]].map(([k, c]) => h('div', null, h('h3', null, t(k)), claimList(c))))),
-    section(t('an.swot'), h('div', { class: 'grid cols-2' }, ['strengths', 'weaknesses', 'opportunities', 'threats'].map((k) => h('div', null, h('h3', null, t('swot.' + k)), claimList(r.swot[k]))))),
+      [['an.targetAudience', r.market.targetAudience], ['an.competitors', r.market.competitors], ['an.trends', r.market.trends]].map(([k, c]) => h('div', null, h('h3', null, t(k)), claimList(c, sourcesById))))),
+    section(t('an.swot'), h('div', { class: 'grid cols-2' }, ['strengths', 'weaknesses', 'opportunities', 'threats'].map((k) => h('div', null, h('h3', null, t('swot.' + k)), claimList(r.swot[k], sourcesById))))),
     section(t('an.risks'), r.risks.map((x) => h('div', { class: 'risk' },
       h('div', { class: 'row' }, h('strong', null, t('risk.cat.' + x.category)), h('span', { class: 'badge ' + (x.level === 'high' ? 'bad' : x.level === 'medium' ? 'warn' : 'ok') }, t('risk.level.' + x.level))),
       h('p', null, x.description), h('p', { class: 'muted' }, t('an.mitigation') + ': ' + x.mitigation)))),
     h('div', { class: 'grid cols-2' },
       section(t('an.uncertainties'), h('ul', { class: 'plain' }, r.uncertainties.map((x) => h('li', null, x)))),
       section(t('an.questions'), h('ul', { class: 'plain' }, r.questionsToValidate.map((x) => h('li', null, x))))),
+    sourcesSection(sources),
     h('p', { class: 'muted' }, t('an.financeNote')),
     h('p', { class: 'muted' }, t('an.meta', { date: fmtDate(a.completedAt), provider: a.provider + (a.model ? '/' + a.model : ''), lang: a.outputLanguage, tokens: a.inputTokens + a.outputTokens }))), 'dash');
 }

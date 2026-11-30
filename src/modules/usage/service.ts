@@ -76,18 +76,23 @@ export class UsageService {
     this.db.prepare('UPDATE analyses SET credit_charged = 0 WHERE id = ?').run(analysisId);
   }
 
-  /** Cost uses the price of the tier the call ran on. Unknown price => null (cost unknown, never invented). */
-  estimateCost(inputTokens: number, outputTokens: number, tier: Tier = 'standard'): number | null {
+  /**
+   * Cost uses the price of the tier the call ran on, plus the per-search price for web searches.
+   * Unknown token price => null (cost unknown, never invented).
+   */
+  estimateCost(inputTokens: number, outputTokens: number, tier: Tier = 'standard', webSearches = 0): number | null {
     const p = this.cfg.ai.prices[tier];
     if (!p) return null;
-    return (inputTokens * p.inputPerMTok + outputTokens * p.outputPerMTok) / 1_000_000;
+    return (inputTokens * p.inputPerMTok + outputTokens * p.outputPerMTok) / 1_000_000 + webSearches * this.cfg.ai.pricePerWebSearch;
   }
 
   record(e: {
     userId: string; analysisId: string | null; task: string; provider: string; model: string;
-    inputTokens: number; outputTokens: number; outcome: 'ok' | 'invalid_output' | 'provider_error' | 'blocked' | 'truncated'; tier?: Tier;
+    inputTokens: number; outputTokens: number; outcome: 'ok' | 'invalid_output' | 'provider_error' | 'blocked' | 'truncated' | 'refused';
+    tier?: Tier; webSearches?: number;
   }): number | null {
-    const cost = this.estimateCost(e.inputTokens, e.outputTokens, e.tier);
+    // Web searches have no column of their own (no migration, rule G2); their price is included in cost_estimate.
+    const cost = this.estimateCost(e.inputTokens, e.outputTokens, e.tier, e.webSearches ?? 0);
     this.db
       .prepare(
         `INSERT INTO usage_events (id, user_id, analysis_id, task, provider, model, input_tokens, output_tokens, cost_estimate, outcome, created_at)

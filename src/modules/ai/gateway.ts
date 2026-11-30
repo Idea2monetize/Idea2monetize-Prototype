@@ -1,37 +1,41 @@
-import type { AiProvider, AiRequest, Tier } from './types.ts';
+import type { AiProvider, AiRequest, AiResponse, Tier, WebSource } from './types.ts';
 import { ProviderError } from './types.ts';
 import type { UsageService } from '../usage/service.ts';
 import type { Locale } from '../i18n/index.ts';
 import { HttpError } from '../../http/errors.ts';
 
 export class GatewayError extends Error {
-  code: 'provider_error' | 'invalid_output' | 'output_truncated' | 'ai_capacity_reached' | 'analysis_budget_exceeded';
+  code: 'provider_error' | 'invalid_output' | 'output_truncated' | 'refused' | 'ai_capacity_reached' | 'analysis_budget_exceeded';
   constructor(code: GatewayError['code']) {
     super(code);
     this.code = code;
   }
 }
 
-/** Per-analysis accounting. Retries count against the same budget. */
+/** Per-analysis accounting. Retries and the research step count against the same budget. */
 export interface RunBudget {
   userId: string;
   analysisId: string;
   maxOutputTokens: number; // total output tokens this analysis may use across all calls
   usedInput: number;
   usedOutput: number;
+  webSearches: number;
   cost: number | null;
 }
 export const newBudget = (userId: string, analysisId: string, maxOutputTokens: number): RunBudget => ({
-  userId, analysisId, maxOutputTokens, usedInput: 0, usedOutput: 0, cost: null,
+  userId, analysisId, maxOutputTokens, usedInput: 0, usedOutput: 0, webSearches: 0, cost: null,
 });
 
 /** Which model tier each task runs on. Unknown tasks use "standard". New tasks are added here, not in callers. */
-export const TASK_TIERS: Record<string, Tier> = { analysis: 'standard' };
+export const TASK_TIERS: Record<string, Tier> = { analysis: 'standard', research: 'standard' };
 
 /**
  * The only door to AI. Modules ask for a named task and get validated data back; they never see a provider,
  * a model name or a key. Budget is checked BEFORE each call and usage is recorded AFTER it.
  */
+type Usage = Pick<AiResponse, 'inputTokens' | 'outputTokens' | 'webSearches'>;
+type Outcome = Parameters<UsageService['record']>[0]['outcome'];
+
 export class AiGateway {
   provider: AiProvider;
   usage: UsageService;
@@ -51,70 +55,84 @@ export class AiGateway {
   modelFor(task: string): string {
     return this.models[this.tierFor(task)] || this.provider.model;
   }
+  get canResearch(): boolean {
+    return this.provider.supportsWebSearch === true;
+  }
+
+  /** One provider call with the budget check before it and usage recording after it. Throws GatewayError. */
+  private async call(req: Omit<AiRequest, 'model'>, budget: RunBudget): Promise<AiResponse> {
+    const model = this.modelFor(req.task);
+    const rec = (r: Usage, outcome: Outcome) => this.account(req.task, budget, r, outcome);
+    // 1. check before spending
+    if (budget.usedOutput + req.maxOutputTokens > budget.maxOutputTokens * 2) throw new GatewayError('analysis_budget_exceeded');
+    const estimate = Math.ceil((req.system.length + req.user.length) / 4) + req.maxOutputTokens;
+    try {
+      this.usage.assertGlobalBudget(estimate);
+    } catch (e) {
+      if (e instanceof HttpError) {
+        rec({ inputTokens: 0, outputTokens: 0 }, 'blocked');
+        throw new GatewayError('ai_capacity_reached');
+      }
+      throw e;
+    }
+    // 2. call
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    let r: AiResponse;
+    try {
+      r = await this.provider.complete({ ...req, model }, ctl.signal);
+    } catch (e) {
+      rec({ inputTokens: 0, outputTokens: 0 }, 'provider_error');
+      console.error(JSON.stringify({ level: 'error', msg: 'provider_error', task: req.task, detail: e instanceof ProviderError ? e.message : 'unknown' }));
+      throw new GatewayError('provider_error');
+    } finally {
+      clearTimeout(timer);
+    }
+    // 3. A cut-off answer cannot be trusted or repaired, and a declined one has nothing to use. Keep the real usage.
+    if (r.stopReason === 'truncated') { rec(r, 'truncated'); throw new GatewayError('output_truncated'); }
+    if (r.stopReason === 'refused') { rec(r, 'refused'); throw new GatewayError('refused'); }
+    return r;
+  }
 
   async runStructured<T>(args: {
     task: string; system: string; user: string; language: Locale; maxOutputTokens: number;
-    budget: RunBudget; validate: (raw: unknown) => T;
+    budget: RunBudget; validate: (raw: unknown) => T; jsonSchema?: Record<string, unknown>;
   }): Promise<T> {
     let user = args.user;
-    const tier = this.tierFor(args.task);
-    const model = this.modelFor(args.task);
     for (let attempt = 0; attempt < 2; attempt++) {
-      // 1. check before spending
-      if (args.budget.usedOutput + args.maxOutputTokens > args.budget.maxOutputTokens * 2) throw new GatewayError('analysis_budget_exceeded');
-      const estimate = Math.ceil((args.system.length + user.length) / 4) + args.maxOutputTokens;
-      try {
-        this.usage.assertGlobalBudget(estimate);
-      } catch (e) {
-        if (e instanceof HttpError) {
-          this.usage.record({ userId: args.budget.userId, analysisId: args.budget.analysisId, task: args.task, provider: this.provider.name, model, tier, inputTokens: 0, outputTokens: 0, outcome: 'blocked' });
-          throw new GatewayError('ai_capacity_reached');
-        }
-        throw e;
-      }
-      // 2. call
-      const req: AiRequest = { task: args.task, model, system: args.system, user, maxOutputTokens: args.maxOutputTokens, language: args.language };
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
-      let text: string;
-      let inTok: number;
-      let outTok: number;
-      let stop: string;
-      try {
-        const r = await this.provider.complete(req, ctl.signal);
-        ({ text, inputTokens: inTok, outputTokens: outTok, stopReason: stop } = r);
-      } catch (e) {
-        this.usage.record({ userId: args.budget.userId, analysisId: args.budget.analysisId, task: args.task, provider: this.provider.name, model, tier, inputTokens: 0, outputTokens: 0, outcome: 'provider_error' });
-        console.error(JSON.stringify({ level: 'error', msg: 'provider_error', task: args.task, detail: e instanceof ProviderError ? e.message : 'unknown' }));
-        throw new GatewayError('provider_error');
-      } finally {
-        clearTimeout(timer);
-      }
-      // 2b. A cut-off answer cannot be trusted or repaired. Fail clearly (never parse partial JSON) and keep the real token usage.
-      if (stop === 'truncated') {
-        const cost = this.usage.record({ userId: args.budget.userId, analysisId: args.budget.analysisId, task: args.task, provider: this.provider.name, model, tier, inputTokens: inTok, outputTokens: outTok, outcome: 'truncated' });
-        args.budget.usedInput += inTok;
-        args.budget.usedOutput += outTok;
-        if (cost !== null) args.budget.cost = (args.budget.cost ?? 0) + cost;
-        throw new GatewayError('output_truncated');
-      }
-      // 3. validate the structured answer
+      const r = await this.call({ task: args.task, system: args.system, user, maxOutputTokens: args.maxOutputTokens, language: args.language, jsonSchema: args.jsonSchema }, args.budget);
       let value: T | null = null;
       let problem = '';
       try {
-        value = args.validate(parseJson(text));
+        value = args.validate(parseJson(r.text));
       } catch (e) {
         problem = e instanceof Error ? e.message : 'invalid';
       }
-      const cost = this.usage.record({ userId: args.budget.userId, analysisId: args.budget.analysisId, task: args.task, provider: this.provider.name, model, tier, inputTokens: inTok, outputTokens: outTok, outcome: value ? 'ok' : 'invalid_output' });
-      args.budget.usedInput += inTok;
-      args.budget.usedOutput += outTok;
-      if (cost !== null) args.budget.cost = (args.budget.cost ?? 0) + cost;
+      this.account(args.task, args.budget, r, value ? 'ok' : 'invalid_output');
       if (value) return value;
       // one retry that tells the model what was wrong
       user = `${args.user}\n\nYour previous answer was rejected: ${problem}. Return ONLY the corrected JSON object.`;
     }
     throw new GatewayError('invalid_output');
+  }
+
+  /**
+   * Web research: the provider searches the web and returns notes plus the pages it actually found.
+   * Notes cite sources as [S1], [S2]... in the order of `sources`.
+   */
+  async runResearch(args: { system: string; user: string; language: Locale; maxOutputTokens: number; maxSearches: number; budget: RunBudget }): Promise<{ notes: string; sources: WebSource[] }> {
+    const r = await this.call({ task: 'research', system: args.system, user: args.user, maxOutputTokens: args.maxOutputTokens, language: args.language, webSearch: { maxUses: args.maxSearches } }, args.budget);
+    this.account('research', args.budget, r, 'ok');
+    return { notes: r.text, sources: r.sources ?? [] };
+  }
+
+  /** Record one call in usage_events and add it to the analysis budget. */
+  private account(task: string, budget: RunBudget, r: Usage, outcome: Outcome): void {
+    const cost = this.usage.record({ userId: budget.userId, analysisId: budget.analysisId, task, provider: this.provider.name, model: this.modelFor(task), tier: this.tierFor(task), inputTokens: r.inputTokens, outputTokens: r.outputTokens, webSearches: r.webSearches ?? 0, outcome });
+    budget.usedInput += r.inputTokens;
+    budget.usedOutput += r.outputTokens;
+    budget.webSearches += r.webSearches ?? 0;
+    if (cost !== null) budget.cost = (budget.cost ?? 0) + cost;
   }
 }
 

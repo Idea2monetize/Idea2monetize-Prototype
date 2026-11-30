@@ -26,8 +26,8 @@ Smaller MVP scope; English default with Turkish at launch; solo developer; no fi
 | P8 | A failed analysis returns its credit | Failures are on our side | Credit ledger (Phase 2) |
 | P9 | One running analysis per user; per-analysis output-token cap; global daily token limit; request rate limits | Cost-control foundations | Real cost data |
 | P10 | One AI call returns a validated JSON structure | Smallest end-to-end flow | When research and citation checks are added |
-| P11 | No web research yet, so **every claim is labelled "Assumed" by code** and confidence is "Low" | We cannot verify anything yet | Evidence step |
-| P12 | The prompt forbids statistics and financial figures; claims with unsourced figures get a visible warning | No fabricated numbers | Finance engine |
+| P11 | ~~No web research yet, so every claim is "Assumed"~~ Replaced by P23 (2026-11-30) | | |
+| P12 | Without research the prompt forbids statistics and financial figures. With research, a figure is allowed only when a cited source states it. Unsourced figures get a visible warning | No fabricated numbers | Finance engine |
 | P13 | An analysis stores a snapshot of the idea as analysed | Later edits do not rewrite history | n/a |
 | P14 | Deleting an idea is a soft delete | History kept; hidden from the user | Data-deletion policy |
 
@@ -40,6 +40,19 @@ Smaller MVP scope; English default with Turkish at launch; solo developer; no fi
 | P18 | `npm run ai:check`: with a real provider it **sends nothing unless `--yes` is given**; requests are tiny (at most 64 output tokens; 8 for the truncation test). It calls the provider directly, writes nothing to the database and is never given the API key to print. | Safe first contact with a real provider; implements G3. |
 | P19 | The mock provider now stops at the output-token limit and reports it, like a real model. | Lets truncation be tested end to end without cost. |
 | P20 | **No database change was made in Phase 1a.** The `usage_events.outcome` column is plain text, so the new `truncated` value needed no migration. | Rule G2. |
+
+## Decisions of 2026-11-30 (structured output and research)
+| # | Choice | Why |
+|---|---|---|
+| P21 | **Structured output**: the analysis request sends the result JSON schema as `output_config.format`, so the provider must answer in that shape. Code still validates and clamps everything (`validateAnalysis`). | Fewer `invalid_output` failures and retries. The schema cannot express lengths or ranges, so validation stays. |
+| P22 | **Research is a separate first request** (web search tool, at most `RESEARCH_MAX_SEARCHES`, default 5), then the structured analysis. | The API does not allow citations together with structured output, and web search always returns citations. Two calls keep both. |
+| P23 | **Labels**: a claim is **Sourced** only if it cites the id of a page the search API really returned (code drops unknown ids; URLs written by the model are never sources). Otherwise **Assumed**. **Verified** stays reserved for founder-confirmed evidence. Confidence: Medium when at least half the claims are sourced, else Low; High only with verified evidence. | A web page supports a claim; it does not prove it. |
+| P24 | **A failed research step does not fail the analysis**: it runs without sources and the UI says so. Exception: the global capacity limit. | The user still gets value; the credit is charged because an analysis was delivered. |
+| P25 | **Refusals**: `stop_reason: "refusal"` fails the analysis as `refused`, no retry, credit refunded. Current models send `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`) so the API first retries a decline on its recommended model. | A benign idea flagged by mistake should not become an error for the user. |
+| P26 | **Thinking and effort**: current models always think, and thinking counts toward the output cap, so the analysis cap is 16000 (was 4000) and research 8000. `AI_EFFORT` (default `medium`) controls thinking depth. | Avoid truncated answers. To be tuned with `sample-run` data. |
+| P27 | **Web search cost** (`AI_PRICE_PER_WEB_SEARCH`, default $0.01) is added to `cost_estimate`. Searches have no column of their own. | No database migration (G2). |
+| P28 | The adapter keeps plain `fetch` instead of the official Anthropic SDK. | P1 (zero dependencies). Revisit together with P1 before production. |
+| P29 | `npm run sample-run` (Phase 1b tool): runs 8 sample ideas (5 English, 3 Turkish) in an in-memory database; sends nothing without `--yes`. | Measure real cost, speed and quality before choosing models and limits. |
 
 ## Open decisions (not blocking Phase 1a)
 Before Phase 2 (a migration proposal will be presented first, per G2): whether "idea" becomes "business" with a stage; credit rules for roadmaps and advisor messages (a credit ledger); the fixed list of ordinary versus strategic changes. Later: which Anthropic model per tier; timing of managed authentication and an email service.
