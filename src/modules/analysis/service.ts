@@ -1,0 +1,116 @@
+import type { Db } from '../../db/index.ts';
+import { newId, nowIso, tx } from '../../db/index.ts';
+import { notFound } from '../../http/errors.ts';
+import type { Config } from '../../config.ts';
+import type { IdeasService, Idea } from '../ideas/service.ts';
+import type { UsageService } from '../usage/service.ts';
+import { AiGateway, GatewayError, newBudget } from '../ai/gateway.ts';
+import { toLocale, type Locale } from '../i18n/index.ts';
+import { buildPrompt, PROMPT_VERSION } from './prompt.ts';
+import { validateAnalysis, type AnalysisResult } from './schema.ts';
+
+export interface AnalysisDto {
+  id: string; ideaId: string; status: string; outputLanguage: string; ideaSnapshot: Idea | null;
+  result: AnalysisResult | null; errorCode: string | null; creditCharged: number;
+  provider: string | null; model: string | null; promptVersion: string | null;
+  inputTokens: number; outputTokens: number; costEstimate: number | null; createdAt: string; completedAt: string | null;
+}
+type Row = {
+  id: string; idea_id: string; status: string; output_language: string; idea_snapshot: string; result: string | null;
+  error_code: string | null; credit_charged: number; provider: string | null; model: string | null; prompt_version: string | null;
+  input_tokens: number; output_tokens: number; cost_estimate: number | null; created_at: string; completed_at: string | null;
+};
+const toDto = (r: Row, withDetail: boolean): AnalysisDto => ({
+  id: r.id, ideaId: r.idea_id, status: r.status, outputLanguage: r.output_language,
+  ideaSnapshot: withDetail ? (JSON.parse(r.idea_snapshot) as Idea) : null,
+  result: withDetail && r.result ? (JSON.parse(r.result) as AnalysisResult) : null,
+  errorCode: r.error_code, creditCharged: r.credit_charged, provider: r.provider, model: r.model, promptVersion: r.prompt_version,
+  inputTokens: r.input_tokens, outputTokens: r.output_tokens, costEstimate: r.cost_estimate, createdAt: r.created_at, completedAt: r.completed_at,
+});
+
+/** In-process job runner (modular monolith). The job state lives in the database, so a separate worker can take over later. */
+export class AnalysisService {
+  db: Db;
+  cfg: Config;
+  ideas: IdeasService;
+  usage: UsageService;
+  gateway: AiGateway;
+  inflight = new Set<Promise<void>>();
+
+  constructor(db: Db, cfg: Config, ideas: IdeasService, usage: UsageService, gateway: AiGateway) {
+    this.db = db; this.cfg = cfg; this.ideas = ideas; this.usage = usage; this.gateway = gateway;
+  }
+
+  /** Jobs that were queued/running when the process stopped cannot resume in the prototype: fail them and give the credit back. */
+  recoverInterrupted(): number {
+    const rows = this.db.prepare("SELECT id FROM analyses WHERE status IN ('queued','running')").all() as { id: string }[];
+    for (const r of rows) {
+      this.db.prepare("UPDATE analyses SET status='failed', error_code='interrupted', completed_at=? WHERE id=?").run(nowIso(), r.id);
+      this.usage.refundCredit(r.id);
+    }
+    return rows.length;
+  }
+
+  /** Reservation: all checks and the insert happen in ONE write transaction, so parallel requests cannot bypass limits. */
+  start(userId: string, ideaId: string, outputLanguage: unknown): AnalysisDto {
+    const lang: Locale = toLocale(outputLanguage);
+    const id = newId();
+    tx(this.db, () => {
+      const idea = this.ideas.get(userId, ideaId); // 404 if not the owner's
+      this.usage.assertCanStartAnalysis(userId);
+      this.db
+        .prepare(
+          `INSERT INTO analyses (id, idea_id, user_id, status, output_language, idea_snapshot, credit_charged, provider, model, prompt_version, created_at)
+           VALUES (?, ?, ?, 'queued', ?, ?, 1, ?, ?, ?, ?)`,
+        )
+        .run(id, ideaId, userId, lang, JSON.stringify(idea), this.gateway.provider.name, this.gateway.modelFor('analysis'), PROMPT_VERSION, nowIso());
+    });
+    const job = this.run(id).finally(() => this.inflight.delete(job));
+    this.inflight.add(job);
+    return this.get(userId, id);
+  }
+
+  private async run(id: string): Promise<void> {
+    const row = this.db.prepare('SELECT * FROM analyses WHERE id = ?').get(id) as Row & { user_id: string };
+    const idea = JSON.parse(row.idea_snapshot) as Idea;
+    const lang = toLocale(row.output_language);
+    this.db.prepare("UPDATE analyses SET status='running' WHERE id=?").run(id);
+    const budget = newBudget(row.user_id, id, this.cfg.limits.maxOutputTokensPerAnalysis);
+    try {
+      const { system, user } = buildPrompt(idea, lang);
+      const result = await this.gateway.runStructured({
+        task: 'analysis', system, user, language: lang, maxOutputTokens: this.cfg.limits.maxOutputTokensPerAnalysis, budget, validate: validateAnalysis,
+      });
+      this.db
+        .prepare("UPDATE analyses SET status='completed', result=?, input_tokens=?, output_tokens=?, cost_estimate=?, completed_at=? WHERE id=?")
+        .run(JSON.stringify(result), budget.usedInput, budget.usedOutput, budget.cost, nowIso(), id);
+    } catch (e) {
+      const code = e instanceof GatewayError ? e.code : 'internal_error';
+      if (!(e instanceof GatewayError)) console.error(JSON.stringify({ level: 'error', msg: 'analysis_failed', id }));
+      this.db
+        .prepare("UPDATE analyses SET status='failed', error_code=?, input_tokens=?, output_tokens=?, cost_estimate=?, completed_at=? WHERE id=?")
+        .run(code, budget.usedInput, budget.usedOutput, budget.cost, nowIso(), id);
+      this.usage.refundCredit(id); // every failure here is on our side
+    }
+  }
+
+  get(userId: string, id: string): AnalysisDto {
+    const r = this.db.prepare('SELECT * FROM analyses WHERE id = ? AND user_id = ?').get(id, userId) as Row | undefined;
+    if (!r || !this.ideaVisible(userId, r.idea_id)) throw notFound();
+    return toDto(r, true);
+  }
+
+  listForIdea(userId: string, ideaId: string): AnalysisDto[] {
+    this.ideas.get(userId, ideaId);
+    const rows = this.db.prepare('SELECT * FROM analyses WHERE idea_id = ? AND user_id = ? ORDER BY created_at DESC').all(ideaId, userId) as Row[];
+    return rows.map((r) => toDto(r, false));
+  }
+
+  private ideaVisible(userId: string, ideaId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM ideas WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(ideaId, userId);
+  }
+
+  async idle(): Promise<void> {
+    await Promise.all([...this.inflight]);
+  }
+}

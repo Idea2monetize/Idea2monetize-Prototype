@@ -1,0 +1,99 @@
+import type { Db } from '../../db/index.ts';
+import { newId, nowIso } from '../../db/index.ts';
+import { HttpError } from '../../http/errors.ts';
+import type { Config, Tier } from '../../config.ts';
+
+/**
+ * Usage and cost-control foundations (PRD sections 5 and 6, provisional).
+ * Enforced on the server only; the browser never sends limits or model names.
+ *  - per-user monthly credits (1 credit = 1 new full analysis)
+ *  - one running analysis per user
+ *  - global daily token limit (kill switch for platform spend)
+ *  - every AI call recorded in usage_events
+ */
+export function monthWindow(now: Date): { start: string; end: string } {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return { start: start.toISOString(), end: end.toISOString() };
+}
+const dayStart = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+
+export interface UsageSummary {
+  plan: 'free';
+  creditsLimit: number;
+  creditsUsed: number;
+  creditsRemaining: number;
+  resetsAt: string;
+}
+
+export class UsageService {
+  db: Db;
+  cfg: Config;
+  constructor(db: Db, cfg: Config) {
+    this.db = db;
+    this.cfg = cfg;
+  }
+
+  creditsUsed(userId: string, now = new Date()): number {
+    const w = monthWindow(now);
+    const r = this.db
+      .prepare('SELECT COALESCE(SUM(credit_charged), 0) AS n FROM analyses WHERE user_id = ? AND created_at >= ? AND created_at < ?')
+      .get(userId, w.start, w.end) as { n: number };
+    return r.n;
+  }
+
+  summary(userId: string, now = new Date()): UsageSummary {
+    const used = this.creditsUsed(userId, now);
+    const limit = this.cfg.limits.freeAnalysesPerMonth;
+    return { plan: 'free', creditsLimit: limit, creditsUsed: used, creditsRemaining: Math.max(0, limit - used), resetsAt: monthWindow(now).end };
+  }
+
+  tokensUsedToday(now = new Date()): number {
+    const r = this.db
+      .prepare('SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS n FROM usage_events WHERE created_at >= ?')
+      .get(dayStart(now)) as { n: number };
+    return r.n;
+  }
+
+  /** Call inside the same transaction that inserts the analysis row, so parallel requests cannot double-spend. */
+  assertCanStartAnalysis(userId: string, now = new Date()): void {
+    const running = this.db
+      .prepare("SELECT COUNT(*) AS n FROM analyses WHERE user_id = ? AND status IN ('queued','running')")
+      .get(userId) as { n: number };
+    if (running.n >= this.cfg.limits.maxConcurrentAnalysesPerUser) throw new HttpError(409, 'analysis_in_progress');
+    if (this.creditsUsed(userId, now) >= this.cfg.limits.freeAnalysesPerMonth) throw new HttpError(429, 'monthly_limit_reached');
+    this.assertGlobalBudget(0, now);
+  }
+
+  assertGlobalBudget(estimatedTokens: number, now = new Date()): void {
+    if (this.tokensUsedToday(now) + estimatedTokens > this.cfg.limits.globalDailyTokenLimit) {
+      throw new HttpError(503, 'ai_capacity_reached');
+    }
+  }
+
+  /** Give the credit back when the failure was ours (provider down, invalid output, shutdown). */
+  refundCredit(analysisId: string): void {
+    this.db.prepare('UPDATE analyses SET credit_charged = 0 WHERE id = ?').run(analysisId);
+  }
+
+  /** Cost uses the price of the tier the call ran on. Unknown price => null (cost unknown, never invented). */
+  estimateCost(inputTokens: number, outputTokens: number, tier: Tier = 'standard'): number | null {
+    const p = this.cfg.ai.prices[tier];
+    if (!p) return null;
+    return (inputTokens * p.inputPerMTok + outputTokens * p.outputPerMTok) / 1_000_000;
+  }
+
+  record(e: {
+    userId: string; analysisId: string | null; task: string; provider: string; model: string;
+    inputTokens: number; outputTokens: number; outcome: 'ok' | 'invalid_output' | 'provider_error' | 'blocked' | 'truncated'; tier?: Tier;
+  }): number | null {
+    const cost = this.estimateCost(e.inputTokens, e.outputTokens, e.tier);
+    this.db
+      .prepare(
+        `INSERT INTO usage_events (id, user_id, analysis_id, task, provider, model, input_tokens, output_tokens, cost_estimate, outcome, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(newId(), e.userId, e.analysisId, e.task, e.provider, e.model, e.inputTokens, e.outputTokens, cost, e.outcome, nowIso());
+    return cost;
+  }
+}

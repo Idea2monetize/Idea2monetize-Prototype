@@ -1,0 +1,121 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export type Db = DatabaseSync;
+
+// Plain, portable SQL. When we move to PostgreSQL, only this folder and the modules' queries change.
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    locale TEXT NOT NULL DEFAULT 'en',
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+  CREATE TABLE ideas (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    problem TEXT NOT NULL DEFAULT '',
+    target_customer TEXT NOT NULL DEFAULT '',
+    revenue_model TEXT NOT NULL DEFAULT '',
+    target_market TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );
+  CREATE INDEX idx_ideas_user ON ideas(user_id, deleted_at);
+  CREATE TABLE analyses (
+    id TEXT PRIMARY KEY,
+    idea_id TEXT NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,                 -- queued | running | completed | failed
+    output_language TEXT NOT NULL,
+    idea_snapshot TEXT NOT NULL,          -- JSON: the idea exactly as analysed
+    result TEXT,                          -- JSON: validated structured result
+    error_code TEXT,
+    credit_charged INTEGER NOT NULL DEFAULT 1,
+    provider TEXT,
+    model TEXT,
+    prompt_version TEXT,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_estimate REAL,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE INDEX idx_analyses_idea ON analyses(idea_id, created_at);
+  CREATE INDEX idx_analyses_user_month ON analyses(user_id, created_at);
+  CREATE TABLE usage_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    analysis_id TEXT,
+    task TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cost_estimate REAL,
+    outcome TEXT NOT NULL,                -- ok | invalid_output | provider_error | blocked
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_usage_day ON usage_events(created_at);
+  CREATE TABLE audit_log (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    action TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  `,
+];
+
+export function openDb(path: string): Db {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  migrate(db);
+  return db;
+}
+
+function migrate(db: Db): void {
+  db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+  const row = db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations').get() as { v: number };
+  for (let i = row.v; i < MIGRATIONS.length; i++) {
+    db.exec('BEGIN');
+    try {
+      db.exec(MIGRATIONS[i]);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(i + 1, new Date().toISOString());
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+}
+
+export function newId(): string {
+  return crypto.randomUUID();
+}
+export const nowIso = (): string => new Date().toISOString();
+
+/** Run fn inside an immediate (write-locking) transaction. */
+export function tx<T>(db: Db, fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}

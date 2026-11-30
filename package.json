@@ -1,0 +1,16 @@
+{
+  "name": "idea-platform-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prototype: submit a business idea, run an AI analysis, view structured results, keep history in a private workspace.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --no-warnings --env-file-if-exists=.env src/server.ts",
+    "dev": "node --no-warnings --watch --env-file-if-exists=.env src/server.ts",
+    "test": "node --no-warnings --test \"tests/*.test.ts\"",
+    "ai:check": "node --no-warnings --env-file-if-exists=.env scripts/ai-check.ts"
+  }
+}

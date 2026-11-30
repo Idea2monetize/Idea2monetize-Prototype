@@ -1,0 +1,113 @@
+import type { Db } from '../../db/index.ts';
+import { newId, nowIso } from '../../db/index.ts';
+import { badRequest, notFound } from '../../http/errors.ts';
+
+export interface Idea {
+  id: string;
+  title: string;
+  description: string;
+  problem: string;
+  targetCustomer: string;
+  revenueModel: string;
+  targetMarket: string;
+  createdAt: string;
+  updatedAt: string;
+  analysisCount?: number;
+  lastAnalysisAt?: string | null;
+}
+export interface IdeaInput {
+  title: string;
+  description: string;
+  problem: string;
+  targetCustomer: string;
+  revenueModel: string;
+  targetMarket: string;
+}
+
+type Row = {
+  id: string; title: string; description: string; problem: string; target_customer: string;
+  revenue_model: string; target_market: string; created_at: string; updated_at: string;
+  analysis_count?: number; last_analysis_at?: string | null;
+};
+const toIdea = (r: Row): Idea => ({
+  id: r.id, title: r.title, description: r.description, problem: r.problem,
+  targetCustomer: r.target_customer, revenueModel: r.revenue_model, targetMarket: r.target_market,
+  createdAt: r.created_at, updatedAt: r.updated_at,
+  ...(r.analysis_count !== undefined ? { analysisCount: r.analysis_count, lastAnalysisAt: r.last_analysis_at ?? null } : {}),
+});
+
+export function parseIdeaInput(body: Record<string, unknown>, maxDescription: number): IdeaInput {
+  const text = (key: string, max: number, min = 0, required = false): string => {
+    const v = body[key];
+    if (v === undefined || v === null) {
+      if (required) throw badRequest('missing_field', { field: key });
+      return '';
+    }
+    if (typeof v !== 'string') throw badRequest('invalid_field', { field: key });
+    const t = v.trim();
+    if (t.length < min) throw badRequest('too_short', { field: key, min });
+    if (t.length > max) throw badRequest('too_long', { field: key, max });
+    return t;
+  };
+  return {
+    title: text('title', 120, 3, true),
+    description: text('description', maxDescription, 30, true),
+    problem: text('problem', 1000),
+    targetCustomer: text('targetCustomer', 500),
+    revenueModel: text('revenueModel', 1000),
+    targetMarket: text('targetMarket', 200),
+  };
+}
+
+export class IdeasService {
+  db: Db;
+  constructor(db: Db) {
+    this.db = db;
+  }
+
+  create(userId: string, input: IdeaInput): Idea {
+    const id = newId();
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO ideas (id, user_id, title, description, problem, target_customer, revenue_model, target_market, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, userId, input.title, input.description, input.problem, input.targetCustomer, input.revenueModel, input.targetMarket, now, now);
+    return this.get(userId, id);
+  }
+
+  /** Every query is scoped by user_id: a user can never read another user's idea (404, not 403, to avoid confirming existence). */
+  get(userId: string, id: string): Idea {
+    const r = this.db.prepare('SELECT * FROM ideas WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(id, userId) as Row | undefined;
+    if (!r) throw notFound();
+    return toIdea(r);
+  }
+
+  list(userId: string): Idea[] {
+    const rows = this.db
+      .prepare(
+        `SELECT i.*, (SELECT COUNT(*) FROM analyses a WHERE a.idea_id = i.id) AS analysis_count,
+                (SELECT MAX(a.created_at) FROM analyses a WHERE a.idea_id = i.id) AS last_analysis_at
+         FROM ideas i WHERE i.user_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC`,
+      )
+      .all(userId) as Row[];
+    return rows.map(toIdea);
+  }
+
+  update(userId: string, id: string, input: IdeaInput): Idea {
+    this.get(userId, id);
+    this.db
+      .prepare(
+        `UPDATE ideas SET title=?, description=?, problem=?, target_customer=?, revenue_model=?, target_market=?, updated_at=? WHERE id=? AND user_id=?`,
+      )
+      .run(input.title, input.description, input.problem, input.targetCustomer, input.revenueModel, input.targetMarket, nowIso(), id, userId);
+    return this.get(userId, id);
+  }
+
+  /** Soft delete: analysis history is kept for audit but hidden from the user. */
+  remove(userId: string, id: string): void {
+    this.get(userId, id);
+    this.db.prepare('UPDATE ideas SET deleted_at = ? WHERE id = ? AND user_id = ?').run(nowIso(), id, userId);
+  }
+}
