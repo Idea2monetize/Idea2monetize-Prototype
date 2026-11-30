@@ -8,15 +8,17 @@ export const RISK_LEVELS = ['low', 'medium', 'high'] as const;
 /**
  * sourced  = the claim cites at least one page that the web search really returned (checked by code).
  * assumed  = the model's own reasoning, no source.
- * verified = reserved for evidence the founder confirmed (e.g. interviews); never set automatically.
+ * verified = the claim cites the founder's own evidence (interviews, tests) recorded in the validation tracker (checked by code).
  * missing  = reserved.
  */
 export type Label = 'verified' | 'sourced' | 'assumed' | 'missing';
 export const LABELS: Label[] = ['verified', 'sourced', 'assumed', 'missing'];
-export interface Claim { text: string; label: Label; containsFigures: boolean; sourceIds: string[] }
+export interface Claim { text: string; label: Label; containsFigures: boolean; sourceIds: string[]; evidenceIds: string[] }
+export const CHECK_METHODS = ['interview', 'survey', 'landing_page', 'research', 'other'] as const;
+export interface PlanItem { question: string; method: (typeof CHECK_METHODS)[number]; action: string; script: string[] }
 export interface Source { id: string; url: string; title: string }
 export interface AnalysisResult {
-  schemaVersion: 2;
+  schemaVersion: 3;
   classification: { type: (typeof IDEA_TYPES)[number]; sector: string };
   summary: string;
   assessment: { grade: (typeof GRADES)[number]; rationale: string; whatWouldChange: string[] };
@@ -26,6 +28,8 @@ export interface AnalysisResult {
   risks: { category: (typeof RISK_CATEGORIES)[number]; level: (typeof RISK_LEVELS)[number]; description: string; mitigation: string }[];
   uncertainties: string[];
   questionsToValidate: string[];
+  /** How to test each question: method, concrete action and an interview script. Same order as questionsToValidate. */
+  validationPlan: PlanItem[];
   /** Pages found by the research step. Claims refer to them by id. */
   sources: Source[];
   /** Whether web research ran for this analysis (set by the analysis service). */
@@ -42,7 +46,7 @@ export interface AnalysisResult {
 const strArr = { type: 'array', items: { type: 'string' } };
 const claimArr = {
   type: 'array',
-  items: { type: 'object', additionalProperties: false, required: ['text', 'source_ids'], properties: { text: { type: 'string' }, source_ids: strArr } },
+  items: { type: 'object', additionalProperties: false, required: ['text', 'source_ids', 'evidence_ids'], properties: { text: { type: 'string' }, source_ids: strArr, evidence_ids: strArr } },
 };
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 export const ANALYSIS_JSON_SCHEMA: Record<string, unknown> = obj({
@@ -54,7 +58,7 @@ export const ANALYSIS_JSON_SCHEMA: Record<string, unknown> = obj({
   swot: obj({ strengths: claimArr, weaknesses: claimArr, opportunities: claimArr, threats: claimArr }),
   risks: { type: 'array', items: obj({ category: { type: 'string', enum: [...RISK_CATEGORIES] }, level: { type: 'string', enum: [...RISK_LEVELS] }, description: { type: 'string' }, mitigation: { type: 'string' } }) },
   uncertainties: strArr,
-  questions_to_validate: strArr,
+  questions_to_validate: { type: 'array', items: obj({ question: { type: 'string' }, method: { type: 'string', enum: [...CHECK_METHODS] }, action: { type: 'string' }, script: strArr }) },
 });
 
 export class SchemaError extends Error {}
@@ -77,18 +81,23 @@ function oneOf<T extends readonly string[]>(v: unknown, allowed: T, path: string
   return v as T[number];
 }
 /**
- * A claim is "sourced" only if it cites an id of a page the search really returned; unknown ids are dropped.
- * The model cannot set a label itself. A plain string (no source_ids) is accepted and treated as assumed.
+ * A claim is "verified" only if it cites an id of the founder's evidence, "sourced" only if it cites an id of a page
+ * the search really returned; unknown ids are dropped. The model cannot set a label itself.
+ * A plain string (no ids) is accepted and treated as assumed.
  */
-function claims(v: unknown, path: string, known: Set<string>): Claim[] {
+const ids = (raw: unknown, path: string, known: Set<string>): string[] => {
+  if (raw !== undefined && !Array.isArray(raw)) fail(path, 'must be an array');
+  return [...new Set(((raw as unknown[] | undefined) ?? []).filter((id): id is string => typeof id === 'string' && known.has(id)))].slice(0, 5);
+};
+function claims(v: unknown, path: string, known: Set<string>, knownEvidence: Set<string> = new Set()): Claim[] {
   if (!Array.isArray(v)) return fail(path, 'must be an array');
   return v.slice(0, 6).map((x, i) => {
     const p = `${path}[${i}]`;
     const text = str(isObj(x) ? x.text : x, isObj(x) ? `${p}.text` : p, 400);
-    const raw = isObj(x) ? x.source_ids : undefined;
-    if (raw !== undefined && !Array.isArray(raw)) fail(`${p}.source_ids`, 'must be an array');
-    const sourceIds = [...new Set(((raw as unknown[] | undefined) ?? []).filter((id): id is string => typeof id === 'string' && known.has(id)))].slice(0, 5);
-    return { text, label: sourceIds.length ? 'sourced' as const : 'assumed' as const, containsFigures: hasFigures(text), sourceIds };
+    const sourceIds = ids(isObj(x) ? x.source_ids : undefined, `${p}.source_ids`, known);
+    const evidenceIds = ids(isObj(x) ? x.evidence_ids : undefined, `${p}.evidence_ids`, knownEvidence);
+    const label: Label = evidenceIds.length ? 'verified' : sourceIds.length ? 'sourced' : 'assumed';
+    return { text, label, containsFigures: hasFigures(text), sourceIds, evidenceIds };
   });
 }
 
@@ -102,8 +111,23 @@ export function hasFigures(text: string): boolean {
 }
 
 /** `sources` are the pages from the research step (empty when no research ran). */
-export function validateAnalysis(raw: unknown, sources: Source[] = []): AnalysisResult {
+/** Questions to validate: plain strings (older answers) or objects with method, action and script. */
+function plan(v: unknown): PlanItem[] {
+  if (!Array.isArray(v)) return fail('questions_to_validate', 'must be an array');
+  return v.slice(0, 8).map((x, i) => {
+    const p = `questions_to_validate[${i}]`;
+    if (!isObj(x)) return { question: str(x, p, 300), method: 'other' as const, action: '', script: [] };
+    const method = typeof x.method === 'string' && (CHECK_METHODS as readonly string[]).includes(x.method) ? (x.method as PlanItem['method']) : 'other';
+    const action = typeof x.action === 'string' ? x.action.trim().slice(0, 400) : '';
+    const script = Array.isArray(x.script) ? x.script.filter((q): q is string => typeof q === 'string' && q.trim() !== '').slice(0, 8).map((q) => q.trim().slice(0, 300)) : [];
+    return { question: str(x.question, `${p}.question`, 300), method, action, script };
+  });
+}
+
+/** `sources`: pages from the research step. `evidence`: the founder's evidence items (E1, E2...) for an update. */
+export function validateAnalysis(raw: unknown, sources: Source[] = [], evidence: { id: string }[] = []): AnalysisResult {
   const known = new Set(sources.map((x) => x.id));
+  const knownEv = new Set(evidence.map((x) => x.id));
   if (!isObj(raw)) return fail('root', 'must be an object');
   const cls = raw.classification;
   if (!isObj(cls)) return fail('classification', 'must be an object');
@@ -129,21 +153,23 @@ export function validateAnalysis(raw: unknown, sources: Source[] = []): Analysis
     };
   });
   const result: AnalysisResult = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     classification: { type: oneOf(cls.type, IDEA_TYPES, 'classification.type'), sector: str(cls.sector, 'classification.sector', 120) },
     summary: str(raw.summary, 'summary', 1200),
     assessment: { grade: oneOf(asm.grade, GRADES, 'assessment.grade'), rationale: str(asm.rationale, 'assessment.rationale', 1200), whatWouldChange: strList(asm.what_would_change, 'assessment.what_would_change', 5, 300) },
     scores: DIMENSIONS.map((d) => scores.find((s) => s.dimension === d)!),
-    market: { targetAudience: claims(market.target_audience, 'market.target_audience', known), competitors: claims(market.competitors, 'market.competitors', known), trends: claims(market.trends, 'market.trends', known) },
-    swot: { strengths: claims(swot.strengths, 'swot.strengths', known), weaknesses: claims(swot.weaknesses, 'swot.weaknesses', known), opportunities: claims(swot.opportunities, 'swot.opportunities', known), threats: claims(swot.threats, 'swot.threats', known) },
+    market: { targetAudience: claims(market.target_audience, 'market.target_audience', known, knownEv), competitors: claims(market.competitors, 'market.competitors', known, knownEv), trends: claims(market.trends, 'market.trends', known, knownEv) },
+    swot: { strengths: claims(swot.strengths, 'swot.strengths', known, knownEv), weaknesses: claims(swot.weaknesses, 'swot.weaknesses', known, knownEv), opportunities: claims(swot.opportunities, 'swot.opportunities', known, knownEv), threats: claims(swot.threats, 'swot.threats', known, knownEv) },
     risks,
     uncertainties: strList(raw.uncertainties, 'uncertainties', 8, 300),
-    questionsToValidate: strList(raw.questions_to_validate, 'questions_to_validate', 8, 300),
+    questionsToValidate: [],
+    validationPlan: plan(raw.questions_to_validate),
     sources,
     research: { status: 'off', searches: 0 },
     evidence: { verified: 0, sourced: 0, assumed: 0, missing: 0, figuresUnsourced: 0 },
     confidence: 'low',
   };
+  result.questionsToValidate = result.validationPlan.map((x) => x.question);
   const all = [...Object.values(result.market), ...Object.values(result.swot)].flat();
   result.evidence = {
     verified: all.filter((c) => c.label === 'verified').length,
@@ -153,7 +179,7 @@ export function validateAnalysis(raw: unknown, sources: Source[] = []): Analysis
     figuresUnsourced: all.filter((c) => c.containsFigures && c.label === 'assumed').length,
   };
   // Confidence is derived from evidence, not self-reported by the model. A web source supports a claim but is not
-  // proof, so sourced claims can lift confidence to "medium" at most; "high" needs founder-verified evidence.
+  // proof, so sourced claims can lift confidence to "medium" at most; "high" needs the founder's own evidence.
   const n = all.length || 1;
   const verifiedShare = result.evidence.verified / n;
   const backedShare = (result.evidence.verified + result.evidence.sourced) / n;

@@ -415,3 +415,126 @@ test('cost estimate uses the price of the tier; unset price means unknown, never
   const none = await startApp({ AI_PRICE_INPUT_PER_MTOK: '3' }); // output price missing
   try { assert.equal(none.usage.estimateCost(1000, 1000), null); } finally { await none.close(); }
 });
+
+// ---------- validation tracker ----------
+async function analysed(app: any, token: string) {
+  const idea = await createIdea(app, token);
+  const s = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token, body: {} });
+  await app.analysis.idle();
+  return { idea, analysisId: s.json.analysis.id as string };
+}
+
+test('validation: checks come from the analysis, evidence and outcomes are recorded, other users see nothing', async () => {
+  const app = await startApp();
+  try {
+    const a = await registerUser(app);
+    const b = await registerUser(app);
+    const bare = await createIdea(app, a.token);
+    assert.equal((await api(app, 'POST', `/api/v1/ideas/${bare.id}/checks/from-analysis`, { token: a.token })).json.error.code, 'no_analysis');
+    const { idea } = await analysed(app, a.token);
+    const made = await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks/from-analysis`, { token: a.token });
+    assert.equal(made.status, 201);
+    assert.equal(made.json.checks.length, 2);
+    const [c1] = made.json.checks;
+    assert.deepEqual([c1.method, c1.status, c1.script.length, c1.action.length > 0], ['interview', 'todo', 2, true]);
+    assert.deepEqual(made.json.progress, { done: 0, total: 2 });
+    assert.deepEqual(made.json.update, { evidenceChecks: 0, freeAvailable: true });
+    // running it again adds no duplicates
+    assert.equal((await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks/from-analysis`, { token: a.token })).json.checks.length, 2);
+    // privacy
+    assert.equal((await api(app, 'GET', `/api/v1/ideas/${idea.id}/checks`, { token: b.token })).status, 404);
+    assert.equal((await api(app, 'PATCH', `/api/v1/checks/${c1.id}`, { token: b.token, body: { status: 'done' } })).status, 404);
+    assert.equal((await api(app, 'POST', `/api/v1/checks/${c1.id}/evidence`, { token: b.token, body: { note: 'sneaky' } })).status, 404);
+    // evidence moves a check to "doing"; an outcome marks it done
+    assert.equal((await api(app, 'POST', `/api/v1/checks/${c1.id}/evidence`, { token: a.token, body: { note: 'x' } })).status, 400);
+    const ev = await api(app, 'POST', `/api/v1/checks/${c1.id}/evidence`, { token: a.token, body: { note: 'Asked 8 students: 5 interested, 2 would pay.' } });
+    assert.equal(ev.status, 201);
+    assert.deepEqual([ev.json.check.status, ev.json.check.evidence.length], ['doing', 1]);
+    assert.equal((await api(app, 'PATCH', `/api/v1/checks/${c1.id}`, { token: a.token, body: { outcome: 'amazing' } })).status, 400);
+    const done = await api(app, 'PATCH', `/api/v1/checks/${c1.id}`, { token: a.token, body: { outcome: 'supports' } });
+    assert.deepEqual([done.json.check.status, done.json.check.outcome, !!done.json.check.completedAt], ['done', 'supports', true]);
+    // the founder's own check
+    const own = await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks`, { token: a.token, body: { question: 'Will landlords list rooms for free?' } });
+    assert.equal(own.json.checks.length, 3);
+    assert.deepEqual(own.json.progress, { done: 1, total: 3 });
+    assert.equal(own.json.update.evidenceChecks, 1);
+    // removing evidence
+    const removed = await api(app, 'DELETE', `/api/v1/evidence/${ev.json.check.evidence[0].id}`, { token: a.token });
+    assert.equal(removed.json.check.evidence.length, 0);
+    // a deleted idea hides its checks
+    await api(app, 'DELETE', `/api/v1/ideas/${idea.id}`, { token: a.token });
+    assert.equal((await api(app, 'PATCH', `/api/v1/checks/${c1.id}`, { token: a.token, body: { status: 'todo' } })).status, 404);
+  } finally { await app.close(); }
+});
+
+test('evidence update: verified claims, score changes, no new web search, one free update per idea per month', async () => {
+  const app = await startApp({ FREE_ANALYSES_PER_MONTH: '2' });
+  try {
+    const a = await registerUser(app);
+    const { idea, analysisId } = await analysed(app, a.token); // credit 1 of 2
+    // nothing to update with yet
+    assert.equal((await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: { mode: 'evidence' } })).json.error.code, 'no_evidence');
+    const checks = (await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks/from-analysis`, { token: a.token })).json.checks;
+    await api(app, 'POST', `/api/v1/checks/${checks[0].id}/evidence`, { token: a.token, body: { note: 'Asked 8 students: 5 interested, 2 would pay.' } });
+    await api(app, 'PATCH', `/api/v1/checks/${checks[0].id}`, { token: a.token, body: { outcome: 'supports' } });
+
+    const up = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: { mode: 'evidence' } });
+    assert.equal(up.status, 202);
+    assert.equal(up.json.analysis.creditCharged, 0, 'the first update this month is free');
+    await app.analysis.idle();
+    const an = (await api(app, 'GET', `/api/v1/analyses/${up.json.analysis.id}`, { token: a.token })).json.analysis;
+    assert.equal(an.status, 'completed');
+    assert.equal(an.result.evidence.verified, 7, 'claims citing E1 are verified');
+    assert.deepEqual(an.result.market.targetAudience[0].evidenceIds, ['E1']);
+    assert.equal(an.result.market.targetAudience[1].label, 'assumed');
+    assert.equal(an.ideaSnapshot.evidenceUpdate.evidence[0].notes[0], 'Asked 8 students: 5 interested, 2 would pay.');
+    assert.equal(an.ideaSnapshot.evidenceUpdate.previousAnalysisId, analysisId);
+    assert.deepEqual(an.result.sources.map((s: any) => s.id), ['S1', 'S2'], 'sources of the previous analysis are kept');
+    // what changed
+    assert.equal(an.previousScores.length, 6);
+    for (const s of an.result.scores) assert.equal(s.score, an.previousScores.find((p: any) => p.dimension === s.dimension).score + 1);
+    // no new research for an update
+    assert.deepEqual((app.db.prepare('SELECT task FROM usage_events WHERE analysis_id = ?').all(an.id) as { task: string }[]).map((e) => e.task), ['analysis']);
+    assert.equal((await api(app, 'GET', '/api/v1/usage', { token: a.token })).json.usage.creditsUsed, 1);
+    assert.equal((await api(app, 'GET', `/api/v1/ideas/${idea.id}/checks`, { token: a.token })).json.update.freeAvailable, false);
+
+    // the second update this month costs a credit (2 of 2), the third is over the limit
+    const second = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: { mode: 'evidence' } });
+    assert.equal(second.json.analysis.creditCharged, 1);
+    await app.analysis.idle();
+    const third = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: { mode: 'evidence' } });
+    assert.equal(third.json.error.code, 'monthly_limit_reached');
+  } finally { await app.close(); }
+});
+
+test('evidence update: the free update works even when the monthly credits are used up; a failed update does not use it', async () => {
+  let fail = false;
+  const mock = createMockProvider();
+  const flaky = { ...mock, name: 'flaky', complete: async (req: any, sig: AbortSignal) => { if (fail) throw new Error('down'); return mock.complete(req, sig); } };
+  const app = await startApp({ FREE_ANALYSES_PER_MONTH: '1' }, flaky);
+  try {
+    const a = await registerUser(app);
+    const { idea } = await analysed(app, a.token); // uses the only credit
+    const checks = (await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks/from-analysis`, { token: a.token })).json.checks;
+    await api(app, 'POST', `/api/v1/checks/${checks[1].id}/evidence`, { token: a.token, body: { note: 'Most people use WhatsApp groups today.' } });
+    fail = true;
+    const broken = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: { mode: 'evidence' } });
+    assert.equal(broken.status, 202);
+    await app.analysis.idle();
+    assert.equal((await api(app, 'GET', `/api/v1/ideas/${idea.id}/checks`, { token: a.token })).json.update.freeAvailable, true, 'a failed update does not use the free one');
+    fail = false;
+    const ok = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: { mode: 'evidence' } });
+    assert.equal(ok.status, 202);
+    assert.equal(ok.json.analysis.creditCharged, 0);
+  } finally { await app.close(); }
+});
+
+test('database: migration 2 (validation tables) is applied', async () => {
+  const app = await startApp();
+  try {
+    const v = app.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number };
+    assert.equal(v.v, 2);
+    const tables = (app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
+    for (const t of ['checks', 'evidence']) assert.ok(tables.includes(t), t);
+  } finally { await app.close(); }
+});

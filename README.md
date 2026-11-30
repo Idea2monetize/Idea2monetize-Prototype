@@ -34,6 +34,9 @@ The Anthropic adapter is unit-tested with a fake HTTP client only. **It has not 
 2. **Analysis** (structured output: the answer is constrained to a JSON schema and validated again by code). Each claim may cite source ids. **Code** labels a claim *Sourced* only if it cites a page the research really returned; everything else is *Assumed*. Confidence is computed by code and is at most *Medium* without founder-verified evidence.
 If research fails, the analysis still runs without sources. Turn research off with `RESEARCH_ENABLED=0`.
 
+### After the analysis: validation
+Each analysis ends with the riskiest questions, each with a way to test it (who to ask, how many) and an interview script. In the idea's workspace they become a checklist: record what you learned, mark whether it supports or contradicts the idea, then **Update my analysis**. Claims backed by your own evidence become *Verified* and the scores show what changed. One update per idea per month is free.
+
 ## Tests
 ```bash
 npm test                     # 41 unit and API tests, no network needed, never calls a real AI provider

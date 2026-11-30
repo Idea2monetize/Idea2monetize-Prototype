@@ -14,6 +14,8 @@ export interface Idea {
   updatedAt: string;
   analysisCount?: number;
   lastAnalysisAt?: string | null;
+  checksDone?: number;
+  checksTotal?: number;
 }
 export interface IdeaInput {
   title: string;
@@ -27,13 +29,13 @@ export interface IdeaInput {
 type Row = {
   id: string; title: string; description: string; problem: string; target_customer: string;
   revenue_model: string; target_market: string; created_at: string; updated_at: string;
-  analysis_count?: number; last_analysis_at?: string | null;
+  analysis_count?: number; last_analysis_at?: string | null; checks_done?: number; checks_total?: number;
 };
 const toIdea = (r: Row): Idea => ({
   id: r.id, title: r.title, description: r.description, problem: r.problem,
   targetCustomer: r.target_customer, revenueModel: r.revenue_model, targetMarket: r.target_market,
   createdAt: r.created_at, updatedAt: r.updated_at,
-  ...(r.analysis_count !== undefined ? { analysisCount: r.analysis_count, lastAnalysisAt: r.last_analysis_at ?? null } : {}),
+  ...(r.analysis_count !== undefined ? { analysisCount: r.analysis_count, lastAnalysisAt: r.last_analysis_at ?? null, checksDone: r.checks_done ?? 0, checksTotal: r.checks_total ?? 0 } : {}),
 });
 
 export function parseIdeaInput(body: Record<string, unknown>, maxDescription: number): IdeaInput {
@@ -88,7 +90,9 @@ export class IdeasService {
     const rows = this.db
       .prepare(
         `SELECT i.*, (SELECT COUNT(*) FROM analyses a WHERE a.idea_id = i.id) AS analysis_count,
-                (SELECT MAX(a.created_at) FROM analyses a WHERE a.idea_id = i.id) AS last_analysis_at
+                (SELECT MAX(a.created_at) FROM analyses a WHERE a.idea_id = i.id) AS last_analysis_at,
+                (SELECT COUNT(*) FROM checks c WHERE c.idea_id = i.id AND c.status = 'done') AS checks_done,
+                (SELECT COUNT(*) FROM checks c WHERE c.idea_id = i.id AND c.status != 'dropped') AS checks_total
          FROM ideas i WHERE i.user_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC`,
       )
       .all(userId) as Row[];

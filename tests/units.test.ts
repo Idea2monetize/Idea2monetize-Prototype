@@ -321,3 +321,31 @@ test('config: research and effort settings', () => {
   assert.equal(loadConfig({ AI_EFFORT: '' }).ai.effort, '');
   assert.throws(() => loadConfig({ AI_EFFORT: 'extreme' }), /AI_EFFORT/);
 });
+
+test('schema: validation plan and evidence-backed ("verified") claims', async () => {
+  const raw = await sampleResult();
+  raw.questions_to_validate = ['Plain question?', { question: 'Will they pay?', method: 'nonsense', action: 'Ask 10 people', script: ['Q1?', '', 7] }];
+  raw.market.trends = [{ text: 'Students want this', source_ids: ['S1'], evidence_ids: ['E1', 'E9'] }, { text: 'Other', source_ids: [], evidence_ids: [] }];
+  const res = validateAnalysis(raw, [{ id: 'S1', url: 'https://a.example', title: 'A' }], [{ id: 'E1' }]);
+  assert.deepEqual(res.questionsToValidate, ['Plain question?', 'Will they pay?']);
+  assert.deepEqual(res.validationPlan[0], { question: 'Plain question?', method: 'other', action: '', script: [] });
+  assert.deepEqual(res.validationPlan[1], { question: 'Will they pay?', method: 'other', action: 'Ask 10 people', script: ['Q1?'] });
+  assert.deepEqual([res.market.trends[0].label, res.market.trends[0].evidenceIds], ['verified', ['E1']], 'evidence wins over a source; unknown ids dropped');
+  assert.equal(res.evidence.verified, 1);
+  // without the evidence list the same answer cannot be verified
+  assert.equal(validateAnalysis(raw, [{ id: 'S1', url: 'https://a.example', title: 'A' }]).market.trends[0].label, 'sourced');
+  // high confidence needs mostly verified claims
+  for (const list of [raw.market.target_audience, raw.market.competitors, raw.market.trends, raw.swot.strengths, raw.swot.weaknesses, raw.swot.opportunities, raw.swot.threats])
+    for (const c of list) if (typeof c === 'object') c.evidence_ids = ['E1'];
+  assert.equal(validateAnalysis(raw, [], [{ id: 'E1' }]).confidence, 'high');
+});
+
+test('prompt: an evidence update includes the previous analysis and the evidence as data', async () => {
+  const idea = { id: '1', title: 'T', description: 'd'.repeat(40), problem: '', targetCustomer: '', revenueModel: '', targetMarket: '', createdAt: '', updatedAt: '' };
+  const previous = validateAnalysis(await sampleResult());
+  const p = buildPrompt(idea, 'en', { notes: '', sources: [] }, { evidence: [{ id: 'E1', question: 'Will they pay?', outcome: 'supports', notes: ['5 of 8 said yes'] }], previous });
+  assert.match(p.system, /This is an UPDATE/);
+  assert.match(p.user, /<previous_analysis>\n\{"summary"/);
+  assert.match(p.user, /<evidence>\n\[E1\] Question: Will they pay\?\nFounder's verdict: supports\nNotes:\n- 5 of 8 said yes\n<\/evidence>/);
+  assert.doesNotMatch(buildPrompt(idea, 'en').system, /This is an UPDATE/);
+});

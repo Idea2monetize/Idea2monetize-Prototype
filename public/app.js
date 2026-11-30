@@ -155,7 +155,7 @@ async function dashboardView() {
     ? h('div', { class: 'list' }, ideas.ideas.map((i) =>
         h('a', { class: 'list-row', href: `#/ideas/${i.id}` },
           h('div', null, h('div', { class: 'title' }, i.title), h('div', { class: 'desc' }, i.description)),
-          h('div', { class: 'meta' }, h('div', null, t('dash.analysisCount', { n: i.analysisCount })), h('div', null, i.lastAnalysisAt ? fmtDate(i.lastAnalysisAt) : t('dash.never'))))))
+          h('div', { class: 'meta' }, i.checksTotal ? h('div', { class: 'val-meta' }, t('dash.validation', { done: i.checksDone, total: i.checksTotal })) : null, h('div', null, t('dash.analysisCount', { n: i.analysisCount })), h('div', null, i.lastAnalysisAt ? fmtDate(i.lastAnalysisAt) : t('dash.never'))))))
     : h('div', { class: 'card empty' }, h('h2', null, t('dash.empty.title')), h('p', { class: 'muted' }, t('dash.empty.text')),
         h('ol', null, h('li', null, t('auth.step1.title')), h('li', null, t('auth.step2.title')), h('li', null, t('auth.step3.title'))),
         h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')));
@@ -309,7 +309,90 @@ async function workspaceView(id) {
       h('div', { class: 'card' }, h('h2', null, t('ws.run')), err,
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
         h('p', { class: 'muted' }, usage.creditsRemaining > 0 ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits')), runBtn)),
+    validationCard(id, analyses.some((a) => a.status === 'completed')),
     h('div', { class: 'card' }, h('h2', null, t('ws.history')), history)), 'dash');
+  // coming from "Start testing these" on an analysis: jump to the checklist
+  let jump = false;
+  try { jump = !!sessionStorage.getItem('nexora.scrollValidate'); sessionStorage.removeItem('nexora.scrollValidate'); } catch { /* storage unavailable */ }
+  if (jump) document.getElementById('validate')?.scrollIntoView({ behavior: 'smooth' });
+}
+
+
+// ---------- validation tracker (inside the idea workspace) ----------
+const CHECK_KIND = { todo: 'neutral', doing: 'warn', done: 'ok', dropped: 'neutral' };
+const OUTCOME_KIND = { supports: 'ok', contradicts: 'bad', mixed: 'warn' };
+
+/** Self-contained card: it re-draws itself after every change and keeps open rows open. */
+function validationCard(ideaId, hasAnalysis) {
+  const root = h('div', { class: 'card validation', id: 'validate' });
+  const open = new Set();
+  let first = true;
+  const err = h('div');
+
+  const act = async (fn) => {
+    err.replaceChildren();
+    root.classList.add('busy');
+    try { await fn(); await load(); } catch (ex) { err.append(alertBox('error', errText(ex))); } finally { root.classList.remove('busy'); }
+  };
+  const load = async () => draw(await api('GET', `/ideas/${ideaId}/checks`));
+
+  function checkRow(c) {
+    const note = h('textarea', { class: 'small', maxlength: 2000, placeholder: t('val.notePh'), 'aria-label': t('val.notesTitle') });
+    const outcomeBtn = (o) => h('button', { type: 'button', class: 'seg' + (c.outcome === o ? ' on ' + OUTCOME_KIND[o] : ''), 'aria-pressed': c.outcome === o ? 'true' : 'false',
+      onclick: () => act(() => api('PATCH', `/checks/${c.id}`, { outcome: c.outcome === o ? null : o, status: c.outcome === o ? 'doing' : 'done' })) }, t('val.outcome.' + o));
+    const row = h('details', { class: 'check s-' + c.status, open: open.has(c.id) },
+      h('summary', null,
+        h('span', { class: 'badge ' + CHECK_KIND[c.status] }, t('val.status.' + c.status)),
+        h('span', { class: 'q' }, c.question),
+        c.outcome ? h('span', { class: 'badge ' + OUTCOME_KIND[c.outcome] }, t('val.outcome.' + c.outcome)) : null,
+        c.evidence.length ? h('span', { class: 'count muted' }, (c.evidence.length === 1 ? t('val.noteCount1') : t('val.noteCount', { n: c.evidence.length }))) : null),
+      h('div', { class: 'check-body' },
+        c.action || c.method !== 'other' ? h('p', { class: 'how' }, h('strong', null, t('val.method.' + c.method)), c.action ? ' · ' + c.action : '') : null,
+        c.script.length ? h('div', { class: 'script' }, h('p', { class: 'r-label' }, t('val.script')), h('ol', null, c.script.map((q) => h('li', null, q)))) : null,
+        h('p', { class: 'r-label' }, t('val.notesTitle')),
+        c.evidence.length ? h('ul', { class: 'notes' }, c.evidence.map((e) => h('li', null,
+          h('span', null, e.note), h('span', { class: 'muted' }, fmtDate(e.createdAt)),
+          h('button', { type: 'button', class: 'ghost tiny', onclick: () => act(() => api('DELETE', `/evidence/${e.id}`)) }, t('val.removeNote'))))) : null,
+        c.status !== 'dropped' ? h('form', { class: 'note-form', onsubmit: (e) => { e.preventDefault(); if (note.value.trim()) act(() => api('POST', `/checks/${c.id}/evidence`, { note: note.value })); } },
+          note, h('button', { type: 'submit' }, t('val.addNote'))) : null,
+        c.status !== 'dropped' ? h('div', { class: 'outcome' }, h('span', { class: 'muted' }, t('val.outcomeQ')), h('div', { class: 'segs' }, ['supports', 'contradicts', 'mixed'].map(outcomeBtn))) : null,
+        h('div', { class: 'check-foot' }, h('button', { type: 'button', class: 'ghost tiny', onclick: () => act(() => api('PATCH', `/checks/${c.id}`, { status: c.status === 'dropped' ? 'todo' : 'dropped' })) },
+          t(c.status === 'dropped' ? 'val.reopen' : 'val.drop')))));
+    row.addEventListener('toggle', () => { row.open ? open.add(c.id) : open.delete(c.id); });
+    return row;
+  }
+
+  function draw(data) {
+    const { checks, progress, update } = data;
+    if (first) { const next = checks.find((c) => c.status === 'todo' || c.status === 'doing'); if (next) open.add(next.id); first = false; }
+    const head = h('div', { class: 'val-head' }, h('div', null, h('h2', null, t('val.title')), h('p', { class: 'muted' }, t('val.intro'))),
+      checks.length ? h('div', { class: 'val-progress' }, h('span', { class: 'num' }, t('val.progress', progress)), bar(progress.total ? (progress.done / progress.total) * 100 : 0)) : null);
+    if (!checks.length) {
+      root.replaceChildren(head, err, hasAnalysis
+        ? h('button', { class: 'primary', onclick: () => act(() => api('POST', `/ideas/${ideaId}/checks/from-analysis`)) }, t('val.create'))
+        : h('p', { class: 'muted' }, t('val.needAnalysis')));
+      return;
+    }
+    const own = h('input', { type: 'text', maxlength: 300, placeholder: t('val.addOwnPh'), 'aria-label': t('val.addOwnPh') });
+    const updateBox = h('div', { class: 'update-box' + (update.evidenceChecks ? ' ready' : '') },
+      h('div', null, h('h3', null, t('val.update.title')),
+        h('p', { class: 'muted' }, update.evidenceChecks ? (update.evidenceChecks === 1 ? t('val.update.ready1') : t('val.update.ready', { n: update.evidenceChecks })) : t('val.update.none'))),
+      update.evidenceChecks ? h('div', { class: 'update-act' },
+        h('button', { class: 'primary', onclick: () => act(async () => {
+          const r = await api('POST', `/ideas/${ideaId}/analyses`, { outputLanguage: state.locale, mode: 'evidence' });
+          location.hash = `#/analyses/${r.analysis.id}`;
+        }) }, t('val.update.button')),
+        h('span', { class: 'muted' }, update.freeAvailable ? t('val.update.free') : t('val.update.paid'))) : null);
+    root.replaceChildren(head, err,
+      h('div', { class: 'checks' }, checks.map(checkRow)),
+      h('form', { class: 'add-own', onsubmit: (e) => { e.preventDefault(); if (own.value.trim()) act(() => api('POST', `/ideas/${ideaId}/checks`, { question: own.value })); } },
+        own, h('button', { type: 'submit' }, t('val.addOwn'))),
+      updateBox);
+  }
+
+  root.append(loading());
+  load().catch((ex) => root.replaceChildren(alertBox('error', errText(ex))));
+  return root;
 }
 
 const LABEL_KIND = { verified: 'ok', sourced: 'ok', assumed: 'warn', missing: 'neutral' };
@@ -327,6 +410,7 @@ function claimList(claims, sourcesById) {
         const url = src && safeUrl(src.url);
         return url ? h('span', { class: 'cite' }, ' ', extLink(url, '[' + id.slice(1) + ']')) : null;
       }),
+      (c.evidenceIds || []).length ? h('span', { class: 'ev-mark' }, t('an.yourEvidence')) : null,
       c.containsFigures && c.label === 'assumed' ? h('span', { class: 'figures' }, t('an.figures')) : null))));
 }
 
@@ -356,11 +440,20 @@ async function analysisView(id) {
   const sourcesById = Object.fromEntries(sources.map((s) => [s.id, s]));
   const research = r.research || { status: 'off' };
   const section = (title, ...kids) => h('div', { class: 'card' }, h('h2', null, title), ...kids);
+  const prevScore = Object.fromEntries((a.previousScores || []).map((p) => [p.dimension, p.score]));
+  const delta = (s) => {
+    const before = prevScore[s.dimension];
+    if (before === undefined || before === s.score) return null;
+    const d = s.score - before;
+    return h('span', { class: 'delta ' + (d > 0 ? 'up' : 'down'), title: t('an.was', { score: before }) }, (d > 0 ? '+' : '−') + Math.abs(d));
+  };
+  const plan = r.validationPlan || (r.questionsToValidate || []).map((question) => ({ question, action: '' }));
   shell(h('div', { class: 'stack' },
     back,
     h('h1', null, a.ideaSnapshot.title),
     a.provider === 'mock' ? alertBox('warn', t('an.mockBanner')) : null,
     research.status === 'failed' ? alertBox('warn', t('an.researchFailed')) : null,
+    a.ideaSnapshot.evidenceUpdate ? alertBox('info', (a.ideaSnapshot.evidenceUpdate.evidence.length === 1 ? t('an.updatedBanner1') : t('an.updatedBanner', { n: a.ideaSnapshot.evidenceUpdate.evidence.length }))) : null,
     sources.length ? alertBox('info', t('an.sourcedBanner')) : alertBox('warn', t('an.unverifiedBanner')),
     section(t('an.assessment'),
       h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[r.assessment.grade] }, t('grade.' + r.assessment.grade)),
@@ -368,7 +461,7 @@ async function analysisView(id) {
       h('p', null, r.summary), h('p', null, r.assessment.rationale),
       h('h3', null, t('an.whatWouldChange')), h('ul', { class: 'plain' }, r.assessment.whatWouldChange.map((x) => h('li', null, x)))),
     section(t('an.scorecard'), h('div', { class: 'grid cols-2' }, r.scores.map((s) =>
-      h('div', { class: 'score' }, h('strong', null, t('dim.' + s.dimension)), h('span', null, `${s.score}/10`),
+      h('div', { class: 'score' }, h('strong', null, t('dim.' + s.dimension)), h('span', null, delta(s), `${s.score}/10`),
         h('div', { class: 'bar' }, (() => { const b = h('span'); b.style.width = s.score * 10 + '%'; return b; })()),
         h('div', { class: 'why' }, s.explanation))))),
     section(t('an.market'), h('div', { class: 'grid cols-3' },
@@ -379,7 +472,12 @@ async function analysisView(id) {
       h('p', null, x.description), h('p', { class: 'muted' }, t('an.mitigation') + ': ' + x.mitigation)))),
     h('div', { class: 'grid cols-2' },
       section(t('an.uncertainties'), h('ul', { class: 'plain' }, r.uncertainties.map((x) => h('li', null, x)))),
-      section(t('an.questions'), h('ul', { class: 'plain' }, r.questionsToValidate.map((x) => h('li', null, x))))),
+      section(t('an.questions'), h('ul', { class: 'plain plan' }, plan.map((x) => h('li', null, h('span', null, x.question), x.action ? h('span', { class: 'muted' }, x.action) : null))),
+        h('button', { class: 'primary small-btn', onclick: async () => {
+          try { await api('POST', `/ideas/${a.ideaId}/checks/from-analysis`); } catch { /* already there or none: the workspace shows the state */ }
+          try { sessionStorage.setItem('nexora.scrollValidate', '1'); } catch {}
+          location.hash = `#/ideas/${a.ideaId}`;
+        } }, t('an.startValidating')))),
     sourcesSection(sources),
     h('p', { class: 'muted' }, t('an.financeNote')),
     h('p', { class: 'muted' }, t('an.meta', { date: fmtDate(a.completedAt), provider: a.provider + (a.model ? '/' + a.model : ''), lang: a.outputLanguage, tokens: a.inputTokens + a.outputTokens }))), 'dash');

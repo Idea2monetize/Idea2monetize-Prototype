@@ -28,7 +28,7 @@ export function createMockProvider(opts: { delayMs?: number } = {}): AiProvider 
         try {
           if (m) title = String((JSON.parse(m[1]) as { title?: string }).title ?? title);
         } catch { /* keep default */ }
-        text = JSON.stringify(sample(title, req.language, /\[S1\]/.test(req.user)));
+        text = JSON.stringify(sample(title, req.language, /\[S1\]/.test(req.user), /\[E1\]/.test(req.user)));
       }
       // Like a real model, the mock stops at the output-token limit and says so.
       let stopReason: AiResponse['stopReason'] = 'complete';
@@ -57,7 +57,9 @@ const L = {
     risk: 'Placeholder risk description.',
     mit: 'Placeholder mitigation.',
     unc: ['Mock provider: no real analysis was performed.'],
-    q: ['Who exactly would pay for this, and why now?'],
+    q: ['Who exactly would pay for this, and why now?', 'How do people solve this problem today?'],
+    action: 'Placeholder action: ask 10 people from the target group.',
+    script: ['Placeholder interview question 1?', 'Placeholder interview question 2?'],
   },
   tr: {
     summary: (t: string) => `"${t}" için örnek çıktı. Bu metin çevrimdışı sahte (mock) sağlayıcı tarafından üretilmiştir ve fikrinizin gerçek bir analizi değildir.`,
@@ -69,24 +71,29 @@ const L = {
     risk: 'Yer tutucu risk açıklaması.',
     mit: 'Yer tutucu önlem.',
     unc: ['Mock sağlayıcı: gerçek bir analiz yapılmadı.'],
-    q: ['Bunun için tam olarak kim ödeme yapar ve neden şimdi?'],
+    q: ['Bunun için tam olarak kim ödeme yapar ve neden şimdi?', 'İnsanlar bu sorunu bugün nasıl çözüyor?'],
+    action: 'Yer tutucu adım: hedef gruptan 10 kişiye sorun.',
+    script: ['Yer tutucu görüşme sorusu 1?', 'Yer tutucu görüşme sorusu 2?'],
   },
 } as const;
 
-/** When research sources exist, the first claim of each list cites S1 (competitors cite S2), like a real answer would. */
-function sample(title: string, lang: 'en' | 'tr', withSources: boolean) {
+/**
+ * When research sources exist, the first claim of each list cites S1 (competitors cite S2), like a real answer would.
+ * In an update with evidence, the first claim of each list also cites E1 and every score goes up by one.
+ */
+function sample(title: string, lang: 'en' | 'tr', withSources: boolean, withEvidence = false) {
   const t = L[lang];
-  const claims = (n: number, cite = 'S1') => Array.from({ length: n }, (_, i) => ({ text: t.claim(i + 1), source_ids: withSources && i === 0 ? [cite] : [] }));
+  const claims = (n: number, cite = 'S1') => Array.from({ length: n }, (_, i) => ({ text: t.claim(i + 1), source_ids: withSources && i === 0 ? [cite] : [], evidence_ids: withEvidence && i === 0 ? ['E1'] : [] }));
   const dims = ['feasibility', 'originality', 'market_potential', 'customer_demand', 'competition', 'scalability'];
   return {
     classification: { type: 'other', sector: t.sector },
     summary: t.summary(title),
     assessment: { grade: 'needs_work', rationale: t.rationale, what_would_change: [...t.change] },
-    scores: dims.map((d, i) => ({ dimension: d, score: 5 + (i % 3), explanation: t.expl })),
+    scores: dims.map((d, i) => ({ dimension: d, score: 5 + (i % 3) + (withEvidence ? 1 : 0), explanation: t.expl })),
     market: { target_audience: claims(2), competitors: claims(2, 'S2'), trends: claims(2) },
     swot: { strengths: claims(2), weaknesses: claims(2), opportunities: claims(2), threats: claims(2) },
     risks: ['business', 'financial', 'technical', 'market'].map((c, i) => ({ category: c, level: ['medium', 'high', 'low', 'medium'][i], description: t.risk, mitigation: t.mit })),
     uncertainties: [...t.unc],
-    questions_to_validate: [...t.q],
+    questions_to_validate: t.q.map((question) => ({ question, method: 'interview', action: t.action, script: [...t.script] })),
   };
 }

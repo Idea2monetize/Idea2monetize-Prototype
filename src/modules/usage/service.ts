@@ -56,12 +56,12 @@ export class UsageService {
   }
 
   /** Call inside the same transaction that inserts the analysis row, so parallel requests cannot double-spend. */
-  assertCanStartAnalysis(userId: string, now = new Date()): void {
+  assertCanStartAnalysis(userId: string, now = new Date(), chargesCredit = true): void {
     const running = this.db
       .prepare("SELECT COUNT(*) AS n FROM analyses WHERE user_id = ? AND status IN ('queued','running')")
       .get(userId) as { n: number };
     if (running.n >= this.cfg.limits.maxConcurrentAnalysesPerUser) throw new HttpError(409, 'analysis_in_progress');
-    if (this.creditsUsed(userId, now) >= this.cfg.limits.freeAnalysesPerMonth) throw new HttpError(429, 'monthly_limit_reached');
+    if (chargesCredit && this.creditsUsed(userId, now) >= this.cfg.limits.freeAnalysesPerMonth) throw new HttpError(429, 'monthly_limit_reached');
     this.assertGlobalBudget(0, now);
   }
 

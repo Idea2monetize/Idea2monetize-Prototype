@@ -76,6 +76,34 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  // 2 (2026-11-30, approved by the founder): validation tracker. New tables only; existing tables are unchanged.
+  `
+  CREATE TABLE checks (
+    id TEXT PRIMARY KEY,
+    idea_id TEXT NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    analysis_id TEXT REFERENCES analyses(id) ON DELETE SET NULL, -- the analysis the check came from (NULL = added by the user)
+    position INTEGER NOT NULL,
+    question TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT 'other',   -- interview | survey | landing_page | research | other
+    action TEXT NOT NULL DEFAULT '',        -- the concrete step: who, how many, how
+    script TEXT NOT NULL DEFAULT '[]',      -- JSON array of questions to ask
+    status TEXT NOT NULL DEFAULT 'todo',    -- todo | doing | done | dropped
+    outcome TEXT,                           -- supports | contradicts | mixed
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE INDEX idx_checks_idea ON checks(idea_id, position);
+  CREATE TABLE evidence (
+    id TEXT PRIMARY KEY,
+    check_id TEXT NOT NULL REFERENCES checks(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,                     -- what the founder learned, in their words
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_evidence_check ON evidence(check_id, created_at);
+  `,
 ];
 
 export function openDb(path: string): Db {

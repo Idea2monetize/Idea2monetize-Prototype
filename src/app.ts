@@ -14,6 +14,8 @@ import { createMockProvider } from './modules/ai/providers/mock.ts';
 import { createAnthropicProvider } from './modules/ai/providers/anthropic.ts';
 import { AnalysisService } from './modules/analysis/service.ts';
 import { analysisRoutes } from './modules/analysis/routes.ts';
+import { ValidationService } from './modules/validation/service.ts';
+import { validationRoutes } from './modules/validation/routes.ts';
 import { createHandler } from './http/app.ts';
 import { route } from './http/router.ts';
 
@@ -41,13 +43,15 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
   const ideas = new IdeasService(db);
   const usage = new UsageService(db, cfg);
   const gateway = new AiGateway(provider, usage, cfg.ai.timeoutMs, cfg.ai.models);
-  const analysis = new AnalysisService(db, cfg, ideas, usage, gateway);
+  const validation = new ValidationService(db, ideas);
+  const analysis = new AnalysisService(db, cfg, ideas, usage, gateway, validation);
   analysis.recoverInterrupted();
   const routes = [
     route('GET', '/api/v1/health', false, () => ({ body: { ok: true, aiProvider: provider.name } })),
     ...identityRoutes(identity, cfg.secureCookies),
     ...ideasRoutes(ideas, cfg),
     ...analysisRoutes(analysis, usage),
+    ...validationRoutes(validation, analysis),
   ];
   const handler = createHandler({ routes, identity, publicDir: join(ROOT, 'public'), maxRequestsPerMinute: cfg.limits.maxRequestsPerMinute });
   return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider };

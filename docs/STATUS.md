@@ -28,10 +28,13 @@ Last updated: 2026-11-30 (Phase 1a plus structured output and web research, stil
 | Authentication, user isolation | Implemented, **tested** | No email verification, password reset or account deletion |
 | Business-level isolation | Partially implemented | Ideas and analyses are isolated between users; there is no "business" entity yet |
 | Dashboard | Partially implemented | Ideas and usage only |
-| Roadmap, tasks, automation, advisor, memory, proactive AI, notifications | Not implemented | Phases 2 to 4 |
+| Validation tracker (checks, interview scripts, evidence notes, outcomes, progress) | Implemented, **tested** (API tests and a Chrome run with the mock) | Real quality of the AI's actions and scripts unknown |
+| Evidence update (re-analysis with evidence, Verified claims, score changes, free monthly update) | Implemented, **tested with the mock** | Whether the real model uses evidence well is unverified |
+| Roadmap, automation, advisor, memory, proactive AI, notifications | Not implemented | Phases 2 to 4 |
 | Payments, subscriptions | Not implemented | Intentionally postponed |
 
 ## Automated checks (run on 2026-11-20 in the build environment)
+- 2026-11-30 (validation tracker): `npm test` **47 of 47 passed**; type-check passed; the full journey (analyse → checklist → evidence → outcome → update → score changes → dashboard progress) passed in Chrome with no console errors. Migration 2 was applied to the local development database (backup taken first).
 - 2026-11-30: `npm test` **41 of 41 passed**; type-check passed. New tests cover structured output, effort and fallback request shape, web search source extraction (URLs only from API blocks, never from model text; non-http URLs dropped), `pause_turn` continuation, refusals, sourced labelling (unknown source ids dropped), confidence cap, research failure, search cost, `Origin: null` → 403. The browser smoke test was **not** re-run (Playwright not installed here); the UI changes (source links, labels) were not checked in a browser.
 - 2026-11-20: `npm test`: **31 of 31 passed**. Covers authentication, user isolation, idea CRUD, the full analysis flow with the mock, Turkish output, monthly credits, the one-running-analysis guard, credit refunds, invalid-output retry, **truncated output**, **model tier routing and fallback**, **per-tier cost estimates**, global limit, request-origin check, rate limit, static serving and path traversal, translation parity and key coverage, result validation, the Anthropic adapter (fake HTTP), configuration, and **`ai:check`** (no request without `--yes`, exact requests with it, key never printed, failure hints).
 - Type-check (`tsc --noEmit`, including `scripts/`): passed.
