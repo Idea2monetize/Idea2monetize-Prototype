@@ -53,6 +53,7 @@ Smaller MVP scope; English default with Turkish at launch; solo developer; no fi
 | P27 | **Web search cost** (`AI_PRICE_PER_WEB_SEARCH`, default $0.01) is added to `cost_estimate`. Searches have no column of their own. | No database migration (G2). |
 | P28 | The adapter keeps plain `fetch` instead of the official Anthropic SDK. | P1 (zero dependencies). Revisit together with P1 before production. |
 | P29 | `npm run sample-run` (Phase 1b tool): runs 8 sample ideas (5 English, 3 Turkish) in an in-memory database; sends nothing without `--yes`. | Measure real cost, speed and quality before choosing models and limits. |
+| P30 | **Low-effort start** (2026-11-30): a description of 15 characters is enough (was 30); the title is made from the first sentence when left empty; other fields are optional and folded away; one button saves and starts the analysis; an idea typed on the home page is kept in the browser tab (sessionStorage) through sign-up and pre-filled. | Most visitors will not fill in a long form. The analysis states its uncertainty when the input is thin. |
 
 ## Open decisions (not blocking Phase 1a)
 Before Phase 2 (a migration proposal will be presented first, per G2): whether "idea" becomes "business" with a stage; credit rules for roadmaps and advisor messages (a credit ledger); the fixed list of ordinary versus strategic changes. Later: which Anthropic model per tier; timing of managed authentication and an email service.

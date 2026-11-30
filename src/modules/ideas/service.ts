@@ -51,7 +51,7 @@ export function parseIdeaInput(body: Record<string, unknown>, maxDescription: nu
   };
   return {
     title: text('title', 120, 3, true),
-    description: text('description', maxDescription, 30, true),
+    description: text('description', maxDescription, 15, true),
     problem: text('problem', 1000),
     targetCustomer: text('targetCustomer', 500),
     revenueModel: text('revenueModel', 1000),

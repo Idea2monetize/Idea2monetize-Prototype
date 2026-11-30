@@ -235,3 +235,35 @@ table.history td { text-align: start; padding: .7rem .4rem; vertical-align: midd
 table.history tr + tr td { border-top: 1px solid var(--border); }
 .table-wrap { overflow-x: auto; }
 .link-like { color: var(--primary); }
+
+/* ---------- quick new-idea page ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.new-idea { max-width: 760px; margin: 0 auto; animation: rise .5s var(--ease) both; }
+.new-idea h1 { font-size: clamp(1.8rem, 1.4rem + 1.5vw, 2.4rem); letter-spacing: -0.035em; margin-bottom: .4rem; }
+.new-idea .lead { color: var(--muted); font-size: 1.05rem; margin-bottom: 1.75rem; }
+.quick-card { padding: 1.5rem; }
+textarea.big-input { font-size: 1.12rem; line-height: 1.55; min-height: 150px; padding: 1rem 1.1rem; border-radius: 12px; }
+textarea.small { min-height: 84px; }
+.examples { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .6rem; margin: 1.1rem 0 .25rem; }
+.examples > .muted { font-size: .88rem; margin-inline-end: .2rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+button.chip { height: 32px; padding: 0 .85rem; border-radius: 999px; font-size: .86rem; font-weight: 500; background: var(--bg-soft); border-color: var(--border); color: var(--text-2); box-shadow: none; }
+button.chip:hover { background: var(--primary-soft); border-color: #cfd4fb; color: var(--primary); box-shadow: none; transform: translateY(-1px); }
+details.more { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+details.more summary { cursor: pointer; color: var(--primary); font-weight: 550; font-size: .93rem; list-style: none; display: inline-flex; align-items: center; gap: .45rem; }
+details.more summary::-webkit-details-marker { display: none; }
+details.more summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .2s var(--ease); }
+details.more[open] summary::before { transform: rotate(45deg); }
+.more-body { margin-top: 1rem; animation: rise .35s var(--ease) both; }
+.quick-actions { display: flex; align-items: center; gap: .75rem 1rem; flex-wrap: wrap; margin-top: 1.5rem; }
+button.large-btn { height: 48px; padding: 0 1.5rem; font-size: 1rem; border-radius: 12px; }
+.quick-actions .muted { font-size: .86rem; }
+form.busy { opacity: .6; pointer-events: none; }
+
+/* ---------- home hero: idea box ---------- */
+form.try { display: flex; gap: .5rem; max-width: 600px; margin: 0 auto; padding: .4rem; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: 0 2px 6px rgba(15, 23, 42, .04), 0 18px 40px -18px rgba(30, 41, 99, .25); transition: border-color .2s var(--ease), box-shadow .2s var(--ease); }
+form.try:focus-within { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft), 0 18px 40px -18px rgba(30, 41, 99, .25); }
+form.try .try-input { border: 0; box-shadow: none; height: 46px; font-size: 1.02rem; padding: 0 .8rem; background: transparent; }
+form.try .try-input:focus { box-shadow: none; }
+form.try button { height: 46px; padding: 0 1.3rem; font-size: .98rem; border-radius: 10px; flex: none; }
+@media (max-width: 520px) { form.try { flex-direction: column; } form.try button { width: 100%; } }

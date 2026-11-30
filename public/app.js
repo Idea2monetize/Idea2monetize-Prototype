@@ -56,6 +56,11 @@ function setLocale(loc, persist = true) {
   if (persist && state.user) api('PATCH', '/me', { locale: loc }).catch(() => {});
 }
 
+// ---------- draft idea (typed on the home page before signing up) ----------
+const DRAFT_KEY = 'nexora.draft';
+const getDraft = () => { try { return sessionStorage.getItem(DRAFT_KEY) || ''; } catch { return ''; } };
+const setDraft = (v) => { try { v ? sessionStorage.setItem(DRAFT_KEY, v) : sessionStorage.removeItem(DRAFT_KEY); } catch { /* storage unavailable */ } };
+
 // ---------- shell ----------
 function langSelect() {
   return h('select', { class: 'inline', 'aria-label': t('common.language'), onchange: (e) => { setLocale(e.target.value); render(); } },
@@ -97,7 +102,7 @@ function authView(mode) {
         const r = await api('POST', mode === 'login' ? '/auth/login' : '/auth/register', { email: email.value, password: pw.value, locale: state.locale });
         state.user = r.user;
         if (mode === 'login') setLocale(r.user.locale, false);
-        location.hash = '#/';
+        location.hash = getDraft() ? '#/ideas/new' : '#/';
         render();
       } catch (ex) { err.append(alertBox('error', errText(ex))); }
     },
@@ -109,7 +114,7 @@ function authView(mode) {
   shell(h('div', { class: 'auth' },
     h('section', { class: 'auth-form' }, h('div', { class: 'auth-form-inner' },
       h('h1', null, t(mode === 'login' ? 'auth.title.login' : 'auth.title.register')),
-      h('p', { class: 'sub' }, t(mode === 'login' ? 'auth.subtitle.login' : 'auth.subtitle.register')),
+      h('p', { class: 'sub' }, getDraft() ? t('auth.subtitle.draft') : t(mode === 'login' ? 'auth.subtitle.login' : 'auth.subtitle.register')),
       form,
       h('p', { class: 'switch' }, t(mode === 'login' ? 'auth.switchPrompt.login' : 'auth.switchPrompt.register'), ' ',
         h('a', { href: mode === 'login' ? '#/register' : '#/login' }, t(mode === 'login' ? 'auth.switchToRegister' : 'auth.switchToLogin'))),
@@ -158,6 +163,75 @@ async function dashboardView() {
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('dash.title')), h('p', { class: 'muted' }, t('dash.subtitle'))),
       h('div', { class: 'actions' }, usageLine, ideas.ideas.length ? h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')) : null)),
     list), 'dash');
+}
+
+/** A title from the first sentence of the description, so the user does not have to write one. */
+function titleFrom(desc) {
+  const first = desc.trim().split(/[.!?\n]/)[0].trim().replace(/\s+/g, ' ');
+  if (first.length < 3) return t('new.defaultTitle');
+  if (first.length <= 60) return first;
+  const cut = first.slice(0, 60);
+  return cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : 60) + '…';
+}
+
+/** New idea: one sentence is enough. Details are optional; one button saves and starts the analysis. */
+async function newIdeaView() {
+  shell(loading(), 'new');
+  const { usage } = await api('GET', '/usage');
+  const canRun = usage.creditsRemaining > 0;
+  const err = h('div');
+  const desc = h('textarea', { id: 'description', class: 'big-input', required: true, maxlength: 6000, placeholder: t('new.placeholder'), 'aria-describedby': 'desc-help' });
+  desc.value = getDraft(); // kept until the idea is saved (this view can be rendered twice after sign-up)
+  const extra = {};
+  const field = (key, label, opts = {}) => {
+    const el = h(opts.area ? 'textarea' : 'input', { id: key, maxlength: opts.max, ...(opts.area ? { class: 'small' } : { type: 'text' }), placeholder: opts.ph ? t(opts.ph) : null });
+    extra[key] = el;
+    return h('div', { class: 'field' }, h('label', { for: key }, t(label)), el);
+  };
+  const examples = [['new.ex1.label', 'new.ex1.text'], ['new.ex2.label', 'new.ex2.text'], ['new.ex3.label', 'new.ex3.text'], ['new.ex4.label', 'new.ex4.text']];
+  const chips = h('div', { class: 'chips' }, examples.map(([label, text]) =>
+    h('button', { type: 'button', class: 'chip', onclick: () => { desc.value = t(text); desc.focus(); } }, t(label))));
+
+  const submit = async (analyse) => {
+    err.replaceChildren();
+    const description = desc.value.trim();
+    if (description.length < 15) { err.append(alertBox('error', t('new.tooShort'))); desc.focus(); return; }
+    const body = { description, title: extra.title.value.trim() || titleFrom(description) };
+    for (const k of ['problem', 'targetCustomer', 'revenueModel', 'targetMarket']) body[k] = extra[k].value;
+    form.classList.add('busy');
+    try {
+      const { idea } = await api('POST', '/ideas', body);
+      setDraft('');
+      if (!analyse) { location.hash = `#/ideas/${idea.id}`; return; }
+      try {
+        const r = await api('POST', `/ideas/${idea.id}/analyses`, { outputLanguage: state.locale });
+        location.hash = `#/analyses/${r.analysis.id}`;
+      } catch { location.hash = `#/ideas/${idea.id}`; } // saved; the workspace explains why it could not run
+    } catch (ex) { err.append(alertBox('error', errText(ex))); form.classList.remove('busy'); }
+  };
+  const form = h('form', { class: 'quick', onsubmit: (e) => { e.preventDefault(); submit(canRun); } },
+    err,
+    h('label', { for: 'description', class: 'sr-only' }, t('new.title')),
+    desc,
+    h('p', { id: 'desc-help', class: 'help' }, t('new.hint')),
+    h('div', { class: 'examples' }, h('span', { class: 'muted' }, t('new.examples')), chips),
+    h('details', { class: 'more' }, h('summary', null, t('new.details')),
+      h('div', { class: 'more-body' },
+        h('p', { class: 'muted' }, t('new.detailsHint')),
+        field('title', 'new.titleLabel', { max: 120, ph: 'new.titlePh' }),
+        h('div', { class: 'grid cols-2' }, field('targetCustomer', 'idea.targetCustomer', { max: 500 }), field('targetMarket', 'idea.targetMarket', { max: 200 })),
+        field('problem', 'idea.problem', { area: true, max: 1000 }),
+        field('revenueModel', 'idea.revenueModel', { area: true, max: 1000 }))),
+    h('div', { class: 'quick-actions' },
+      h('button', { class: 'primary large-btn', type: 'submit' }, canRun ? t('new.submit') : t('idea.save')),
+      canRun ? h('button', { type: 'button', class: 'ghost', onclick: () => submit(false) }, t('new.saveOnly')) : null,
+      h('span', { class: 'muted' }, canRun ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits'))));
+  desc.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
+  shell(h('div', { class: 'new-idea' },
+    h('h1', null, t('new.title')),
+    h('p', { class: 'lead' }, t('new.sub')),
+    h('div', { class: 'card quick-card' }, form)), 'new');
+  desc.focus();
 }
 
 async function ideaFormView(id) {
@@ -313,6 +387,13 @@ async function analysisView(id) {
 
 
 // ---------- public home page ----------
+/** Home hero: type the idea first; it is kept through sign-up and filled in on the new-idea page. */
+function tryBox() {
+  const input = h('input', { type: 'text', class: 'try-input', placeholder: t('home.try.placeholder'), 'aria-label': t('home.try.placeholder'), maxlength: 600, value: getDraft() });
+  return h('form', { class: 'try', onsubmit: (e) => { e.preventDefault(); setDraft(input.value.trim()); location.hash = '#/register'; } },
+    input, h('button', { class: 'primary', type: 'submit' }, t('home.try.button')));
+}
+
 function homeView() {
   const ctas = () => h('div', { class: 'ctas' }, h('a', { class: 'btn primary large', href: '#/register' }, t('home.cta.start')), h('a', { class: 'btn large', href: '#/login' }, t('auth.login')));
   const head = (title, text) => h('div', { class: 'sec-head' }, h('h2', null, title), text ? h('p', null, text) : null);
@@ -324,7 +405,7 @@ function homeView() {
       h('div', { class: 'hero-copy reveal' },
         h('h1', null, t('home.hero.title')),
         h('p', { class: 'hero-sub' }, t('home.hero.text')),
-        ctas(),
+        tryBox(),
         h('p', { class: 'hero-note' }, t('home.hero.note'))),
       h('div', { class: 'hero-shot reveal delay' }, reportExcerpt(true)))),
 
@@ -382,7 +463,7 @@ async function render() {
     let m;
     if (hash === '#/login' || hash === '#/register') { location.hash = '#/'; return; }
     if (hash === '#/' || hash === '') return await dashboardView();
-    if (hash === '#/ideas/new') return await ideaFormView(null);
+    if (hash === '#/ideas/new') return await newIdeaView();
     if ((m = /^#\/ideas\/([\w-]+)\/edit$/.exec(hash))) return await ideaFormView(m[1]);
     if ((m = /^#\/ideas\/([\w-]+)$/.exec(hash))) return await workspaceView(m[1]);
     if ((m = /^#\/analyses\/([\w-]+)$/.exec(hash))) return await analysisView(m[1]);

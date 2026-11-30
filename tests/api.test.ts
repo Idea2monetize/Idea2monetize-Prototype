@@ -33,6 +33,11 @@ test('ideas: CRUD, validation, privacy between users', async () => {
     const a = await registerUser(app);
     const b = await registerUser(app);
     assert.equal((await api(app, 'POST', '/api/v1/ideas', { token: a.token, body: { title: 'x' } })).status, 400);
+    // one short sentence is enough (15 characters), shorter is rejected
+    assert.equal((await api(app, 'POST', '/api/v1/ideas', { token: a.token, body: { title: 'Short', description: 'x'.repeat(14) } })).json.error.details.min, 15);
+    const short = await api(app, 'POST', '/api/v1/ideas', { token: a.token, body: { title: 'Short', description: 'Food truck app.' } });
+    assert.equal(short.status, 201);
+    await api(app, 'DELETE', `/api/v1/ideas/${short.json.idea.id}`, { token: a.token });
     const idea = await createIdea(app, a.token);
     assert.equal((await api(app, 'GET', '/api/v1/ideas', { token: a.token })).json.ideas.length, 1);
     // user B cannot see, edit, delete or analyse A's idea; and does not see it in the list
