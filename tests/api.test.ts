@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { startApp, api, registerUser, createIdea, IDEA, memoryMailer } from './helpers.ts';
 import { computeStats } from '../src/tools/stats.ts';
 import { IdentityService } from '../src/modules/identity/service.ts';
+import { SurveyService, RESPONSES_PER_IP_PER_HOUR } from '../src/modules/validation/surveys.ts';
 import { createMockProvider } from '../src/modules/ai/providers/mock.ts';
 
 test('auth: register, me, login, logout, validation', async () => {
@@ -531,13 +532,13 @@ test('evidence update: the free update works even when the monthly credits are u
   } finally { await app.close(); }
 });
 
-test('database: migration 2 (validation tables) is applied', async () => {
+test('database: migrations 2 (validation) and 3 (surveys) are applied', async () => {
   const app = await startApp();
   try {
     const v = app.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number };
-    assert.equal(v.v, 2);
+    assert.equal(v.v, 3);
     const tables = (app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
-    for (const t of ['checks', 'evidence']) assert.ok(tables.includes(t), t);
+    for (const t of ['checks', 'evidence', 'surveys', 'survey_responses']) assert.ok(tables.includes(t), t);
   } finally { await app.close(); }
 });
 
@@ -680,10 +681,93 @@ test('usage numbers: activity is recorded once a day; stats count the funnel and
     app.db.prepare('UPDATE users SET created_at = ? WHERE id = ?').run(tenDaysAgo, u.user.id);
     const s = computeStats(app.db, new Date());
     assert.equal(s.users.total, 2);
-    assert.deepEqual([s.funnel.signedUp, s.funnel.createdIdea, s.funnel.analysed, s.funnel.startedChecks], [2, 1, 1, 0]);
+    assert.deepEqual([s.funnel.signedUp, s.funnel.createdIdea, s.funnel.analysed, s.funnel.startedChecks, s.funnel.sharedSurvey], [2, 1, 1, 0, 0]);
+    assert.deepEqual(s.surveys, { created: 0, answers: 0, answers7d: 0 });
     assert.deepEqual(s.retention.week1, { eligible: 1, returned: 1 });
     assert.equal(s.analyses.completed30d, 1);
     assert.equal(s.cohorts.reduce((x, c) => x + c.signups, 0), 2);
     assert.ok(!JSON.stringify(s).includes(u.email), 'no emails in the numbers');
+  } finally { await app.close(); }
+});
+
+test('survey link: public page, anonymous answers, limits, closing, evidence for the update, privacy', async () => {
+  const app = await startApp();
+  try {
+    const u = await registerUser(app, 'tr');
+    const other = await registerUser(app);
+    const idea = await createIdea(app, u.token);
+    await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en' } });
+    await app.analysis.idle();
+    const list = await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks/from-analysis`, { token: u.token });
+    const check = list.json.checks[0];
+    assert.equal(check.survey, null);
+
+    // only the owner can create it; questions default to the interview script; language follows the user
+    assert.equal((await api(app, 'POST', `/api/v1/checks/${check.id}/survey`, { token: other.token, body: {} })).status, 404);
+    assert.equal((await api(app, 'POST', `/api/v1/checks/${check.id}/survey`, { token: u.token, body: { questions: [] } })).status, 400);
+    const created = await api(app, 'POST', `/api/v1/checks/${check.id}/survey`, { token: u.token, body: { intro: 'Hi from a student project' } });
+    assert.equal(created.status, 201);
+    const s = created.json.survey;
+    assert.deepEqual(s.questions, check.script);
+    assert.equal(s.language, 'tr');
+    assert.match(s.token, /^[\w-]{16}$/);
+    const again = await api(app, 'POST', `/api/v1/checks/${check.id}/survey`, { token: u.token, body: { questions: ['different'] } });
+    assert.equal(again.json.survey.token, s.token, 'creating twice returns the same survey');
+
+    // public view: no account, nothing about the founder or the idea
+    const pub = await api(app, 'GET', `/api/v1/public/surveys/${s.token}`);
+    assert.equal(pub.status, 200);
+    assert.deepEqual(Object.keys(pub.json.survey).sort(), ['intro', 'language', 'open', 'questions']);
+    assert.ok(!JSON.stringify(pub.json).includes(IDEA.title));
+    assert.equal((await api(app, 'GET', '/api/v1/public/surveys/nope')).status, 404);
+
+    // answering
+    const path = `/api/v1/public/surveys/${s.token}/responses`;
+    const two = (a: string, b: string) => ({ body: { answers: [a, b], website: '' } });
+    assert.equal((await api(app, 'POST', path, two('', '  '))).json.error.code, 'empty_answers');
+    assert.equal((await api(app, 'POST', path, { body: { answers: ['only one'] } })).status, 400);
+    assert.equal((await api(app, 'POST', path, two('x'.repeat(1001), ''))).status, 400);
+    assert.equal((await api(app, 'POST', path, two('I write it down in a notebook', 'Every week'))).status, 201);
+    assert.equal((await api(app, 'POST', path, two('I use a spreadsheet', ''))).status, 201);
+    // a bot filling the hidden field is told it worked, but nothing is stored
+    assert.equal((await api(app, 'POST', path, { body: { answers: ['spam', 'spam'], website: 'http://spam.example' } })).status, 201);
+    for (let i = 0; i < 3; i++) await api(app, 'POST', path, two(`answer ${i}`, ''));
+    // at most RESPONSES_PER_IP_PER_HOUR answers per survey from one address
+    const direct = new SurveyService(app.db);
+    for (let i = 0; i < RESPONSES_PER_IP_PER_HOUR; i++) direct.respond(s.token, { answers: ['same place', ''] }, '9.9.9.9');
+    assert.throws(() => direct.respond(s.token, { answers: ['one too many', ''] }, '9.9.9.9'), /rate_limited/);
+    direct.respond(s.token, { answers: ['another address', ''] }, '8.8.8.8');
+    app.db.prepare("DELETE FROM survey_responses WHERE answers LIKE '%same place%' OR answers LIKE '%another address%'").run();
+
+    const owner = await api(app, 'GET', `/api/v1/ideas/${idea.id}/checks`, { token: u.token });
+    const c1 = owner.json.checks.find((c: { id: string }) => c.id === check.id);
+    assert.equal(c1.survey.responseCount, 5);
+    assert.equal(c1.status, 'doing');
+    assert.ok(!JSON.stringify(c1.survey.responses).includes('spam'));
+    assert.equal(owner.json.update.evidenceChecks, 1, 'survey answers count as evidence');
+    assert.equal((await api(app, 'GET', `/api/v1/checks/${check.id}/survey`, { token: other.token })).status, 404);
+    assert.equal((await api(app, 'GET', `/api/v1/checks/${check.id}/survey`, { token: u.token })).json.survey.responses.length, 5);
+
+    // closing
+    assert.equal((await api(app, 'PATCH', `/api/v1/checks/${check.id}/survey`, { token: u.token, body: { status: 'closed' } })).json.survey.status, 'closed');
+    assert.equal((await api(app, 'GET', `/api/v1/public/surveys/${s.token}`)).json.survey.open, false);
+    assert.equal((await api(app, 'POST', path, two('late', ''))).json.error.code, 'survey_closed');
+
+    // the evidence update reads the answers
+    const upd = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en', mode: 'evidence' } });
+    assert.equal(upd.status, 202);
+    await app.analysis.idle();
+    const snap = JSON.parse((app.db.prepare('SELECT idea_snapshot FROM analyses WHERE id = ?').get(upd.json.analysis.id) as { idea_snapshot: string }).idea_snapshot);
+    assert.equal(snap.evidenceUpdate.evidence[0].survey.responses, 5);
+    assert.ok(snap.evidenceUpdate.evidence[0].survey.questions[0].answers.includes('I use a spreadsheet'));
+
+    // export includes surveys; deleting the idea hides the public page
+    const ex = await api(app, 'GET', '/api/v1/me/export', { token: u.token });
+    assert.equal(ex.json.surveys[0].responses.length, 5);
+    await api(app, 'DELETE', `/api/v1/ideas/${idea.id}`, { token: u.token });
+    assert.equal((await api(app, 'GET', `/api/v1/public/surveys/${s.token}`)).status, 404);
+    // deleting the account removes the answers too
+    await api(app, 'POST', '/api/v1/me/delete', { token: u.token, body: { password: 'correct-horse-battery' } });
+    assert.equal((app.db.prepare('SELECT COUNT(*) AS n FROM survey_responses').get() as { n: number }).n, 0);
   } finally { await app.close(); }
 });

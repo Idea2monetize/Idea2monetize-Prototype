@@ -29,12 +29,14 @@ export class AccountService {
       checks: all('SELECT id, idea_id, analysis_id, position, question, method, action, script, status, outcome, created_at, updated_at, completed_at FROM checks WHERE user_id = ? ORDER BY idea_id, position')
         .map((c) => ({ ...c, script: json(c.script) })),
       evidence: all('SELECT id, check_id, note, created_at FROM evidence WHERE user_id = ? ORDER BY created_at'),
+      surveys: all('SELECT id, check_id, language, intro, questions, status, created_at, closed_at FROM surveys WHERE user_id = ? ORDER BY created_at')
+        .map((s) => ({ ...s, questions: json(s.questions), responses: (this.db.prepare('SELECT answers, created_at FROM survey_responses WHERE survey_id = ? ORDER BY created_at').all(s.id as string) as Record<string, unknown>[]).map((r) => ({ ...r, answers: json(r.answers) })) })),
       activity: all('SELECT action, created_at FROM audit_log WHERE user_id = ? ORDER BY created_at'),
     };
   }
 
   /**
-   * Permanently deletes the account and all its data (ideas, analyses, checks, evidence, sessions, activity).
+   * Permanently deletes the account and all its data (ideas, analyses, checks, evidence, surveys and their answers, sessions, activity).
    * AI usage rows are kept for cost accounting, but are no longer linked to the person (user_id becomes "deleted").
    */
   async delete(userId: string, password: unknown): Promise<void> {

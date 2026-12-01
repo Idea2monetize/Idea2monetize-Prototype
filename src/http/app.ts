@@ -137,7 +137,7 @@ export function createHandler(deps: AppDeps) {
       if (user) deps.identity.touch(user.id);
 
       const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req);
-      const out = await m.route.handler({ params: m.params, body, user, token });
+      const out = await m.route.handler({ params: m.params, body, user, token, ip });
       status = out.status ?? 200;
       send(res, status, out.body, { ...out.headers, ...(out.cookies ? { 'Set-Cookie': out.cookies } : {}) });
     } catch (e) {

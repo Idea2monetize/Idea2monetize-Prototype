@@ -5,6 +5,8 @@ export interface Ctx {
   body: Record<string, unknown>;
   user: User | null;
   token: string | null;
+  /** Client IP address (rate limits on public forms). */
+  ip: string;
 }
 export interface Result {
   status?: number;

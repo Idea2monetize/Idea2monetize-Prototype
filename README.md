@@ -37,6 +37,8 @@ If research fails, the analysis still runs without sources. Turn research off wi
 ### After the analysis: validation
 Each analysis ends with the riskiest questions, each with a way to test it (who to ask, how many) and an interview script. In the idea's workspace they become a checklist: record what you learned, mark whether it supports or contradicts the idea, then **Update my analysis**. Claims backed by your own evidence become *Verified* and the scores show what changed. One update per idea per month is free.
 
+**Survey link**: any check can become a public link (questions pre-filled from the interview script, editable). People answer on their phone without an account, anonymously; answers appear under the check and count as evidence for the update. Copy the link or share it on WhatsApp; close it any time.
+
 ### Accounts
 **Forgot password?** on the sign-in page emails a link that works once, for 60 minutes. Locally (`MAIL_PROVIDER=log`) the email is printed in the terminal where `npm start` runs instead of being sent. Under **Account**: change password, download all your data (JSON), delete the account with everything in it.
 
@@ -48,7 +50,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md): a `Dockerfile`, the settings a server need
 
 ## Tests
 ```bash
-npm test                     # 55 unit and API tests, no network needed, never calls a real AI provider
+npm test                     # 56 unit and API tests, no network needed, never calls a real AI provider
 node tests/e2e/smoke.cjs     # optional browser test (needs Playwright; see the file header)
 ```
 
@@ -64,7 +66,7 @@ src/
     identity/           sign-up, sign-in, sessions, password reset and change (prototype; to be replaced by managed auth)
     account/            download all of a user's data, delete the account
     mail/               outgoing email: "log" (prints, local) or "resend"
-    validation/         checks and evidence (the validation tracker)
+    validation/         checks, evidence and survey links (the validation tracker)
     ideas/              create, read, update, delete ideas (always scoped to the owner)
     analysis/           prompt, result schema + validation, job runner
     ai/                 gateway + provider adapters (mock, anthropic): the only code that talks to AI
@@ -81,6 +83,7 @@ Dockerfile              container image for hosting (docs/DEPLOY.md)
 
 ## API (v1, JSON): the same one a mobile app will use
 `POST /api/v1/auth/register|login|logout|forgot|reset` · `GET /session` · `GET|PATCH /me` · `POST /me/password` · `GET /me/export` · `POST /me/delete` · `GET|POST /ideas` · `GET|PUT|DELETE /ideas/:id` ·
+`GET|POST|PATCH /checks/:id/survey` · public: `GET /public/surveys/:token`, `POST /public/surveys/:token/responses` ·
 `POST /ideas/:id/analyses` (returns 202, the analysis runs in the background) · `GET /ideas/:id/analyses` · `GET /analyses/:id` · `GET /usage` · `GET /health`
 
 Auth: HttpOnly cookie for the web UI, or `Authorization: Bearer <token>` for other clients.

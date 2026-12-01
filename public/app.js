@@ -452,10 +452,12 @@ function validationCard(ideaId, hasAnalysis) {
         h('span', { class: 'badge ' + CHECK_KIND[c.status] }, t('val.status.' + c.status)),
         h('span', { class: 'q' }, c.question),
         c.outcome ? h('span', { class: 'badge ' + OUTCOME_KIND[c.outcome] }, t('val.outcome.' + c.outcome)) : null,
-        c.evidence.length ? h('span', { class: 'count muted' }, (c.evidence.length === 1 ? t('val.noteCount1') : t('val.noteCount', { n: c.evidence.length }))) : null),
+        c.evidence.length ? h('span', { class: 'count muted' }, (c.evidence.length === 1 ? t('val.noteCount1') : t('val.noteCount', { n: c.evidence.length }))) : null,
+        c.survey?.responseCount ? h('span', { class: 'count muted' }, c.survey.responseCount === 1 ? t('sv.count1') : t('sv.count', { n: c.survey.responseCount })) : null),
       h('div', { class: 'check-body' },
         c.action || c.method !== 'other' ? h('p', { class: 'how' }, h('strong', null, t('val.method.' + c.method)), c.action ? ' · ' + c.action : '') : null,
         c.script.length ? h('div', { class: 'script' }, h('p', { class: 'r-label' }, t('val.script')), h('ol', null, c.script.map((q) => h('li', null, q)))) : null,
+        c.survey ? surveyBox(c, act) : c.status !== 'dropped' ? newSurveyBox(c, act) : null,
         h('p', { class: 'r-label' }, t('val.notesTitle')),
         c.evidence.length ? h('ul', { class: 'notes' }, c.evidence.map((e) => h('li', null,
           h('span', null, e.note), h('span', { class: 'muted' }, fmtDate(e.createdAt)),
@@ -500,6 +502,108 @@ function validationCard(ideaId, hasAnalysis) {
   root.append(loading());
   load().catch((ex) => root.replaceChildren(alertBox('error', errText(ex))));
   return root;
+}
+
+// ---------- shareable survey link ----------
+const surveyUrl = (token) => `${location.origin}/#/s/${token}`;
+
+/** Offer to turn the check's questions into a link people answer on their own. Questions are pre-filled and editable. */
+function newSurveyBox(c, act) {
+  const qs = h('textarea', { class: 'small', rows: Math.max(3, c.script.length + 1), maxlength: 2700, 'aria-label': t('sv.new.questions'), placeholder: t('sv.new.questionsPh') });
+  qs.value = c.script.join('\n');
+  const intro = h('input', { type: 'text', maxlength: 400, placeholder: t('sv.new.introPh'), 'aria-label': t('sv.new.intro') });
+  return h('div', { class: 'survey-new' },
+    h('div', { class: 'survey-new-head' }, h('h4', null, t('sv.new.title')), h('p', { class: 'muted' }, t('sv.new.text'))),
+    h('form', { onsubmit: (e) => {
+      e.preventDefault();
+      const questions = qs.value.split('\n').map((x) => x.trim()).filter(Boolean);
+      act(() => api('POST', `/checks/${c.id}/survey`, { questions, intro: intro.value, language: state.locale }));
+    } },
+    h('label', { class: 'r-label' }, t('sv.new.questions')), qs,
+    h('div', { class: 'help' }, t('sv.new.questionsHelp')),
+    intro,
+    h('button', { class: 'primary', type: 'submit' }, t('sv.new.create'))));
+}
+
+/** The link, ways to share it, and the answers grouped by question. */
+function surveyBox(c, act) {
+  const s = c.survey;
+  const url = surveyUrl(s.token);
+  const copyBtn = h('button', { type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(url); copyBtn.textContent = t('sv.copied'); } catch { linkInput.select(); }
+    setTimeout(() => { copyBtn.textContent = t('sv.copy'); }, 2000);
+  } }, t('sv.copy'));
+  const linkInput = h('input', { type: 'text', readonly: true, value: url, 'aria-label': t('sv.link'), onfocus: (e) => e.target.select() });
+  const shareText = t('sv.shareText') + ' ' + url;
+  const answers = h('div', { class: 'survey-answers' });
+  const drawAnswers = (survey) => {
+    if (!survey.responseCount) { answers.replaceChildren(h('p', { class: 'muted' }, t('sv.noAnswers'))); return; }
+    answers.replaceChildren(h('div', null,
+      survey.questions.map((q, qi) => {
+        const list = survey.responses.map((r) => r.answers[qi]).filter(Boolean);
+        return h('div', { class: 'sa-q' }, h('p', { class: 'sa-question' }, q),
+          list.length ? h('ul', null, list.map((a) => h('li', null, a))) : h('p', { class: 'muted' }, t('sv.noAnswerHere')));
+      }),
+      survey.responses.length < survey.responseCount
+        ? h('button', { type: 'button', class: 'ghost tiny', onclick: async () => drawAnswers((await api('GET', `/checks/${c.id}/survey`)).survey) }, t('sv.showAll', { n: survey.responseCount }))
+        : null));
+  };
+  drawAnswers(s);
+  const closed = s.status === 'closed';
+  return h('div', { class: 'survey' + (closed ? ' closed' : '') },
+    h('div', { class: 'survey-top' },
+      h('h4', null, t('sv.title')),
+      h('span', { class: 'badge ' + (closed ? 'neutral' : 'ok') }, t(closed ? 'sv.closed' : 'sv.open')),
+      h('span', { class: 'muted' }, s.responseCount === 1 ? t('sv.count1') : t('sv.count', { n: s.responseCount }))),
+    closed ? null : h('div', { class: 'share-row' }, linkInput, copyBtn,
+      h('a', { class: 'btn', href: 'https://wa.me/?text=' + encodeURIComponent(shareText), target: '_blank', rel: 'noopener noreferrer' }, t('sv.whatsapp'))),
+    closed ? null : h('p', { class: 'help' }, t('sv.shareHelp')),
+    h('p', { class: 'r-label' }, t('sv.answers')),
+    answers,
+    h('div', { class: 'check-foot split' },
+      h('a', { class: 'small-link', href: '#/s/' + s.token, target: '_blank', rel: 'noopener' }, t('sv.preview')),
+      h('button', { type: 'button', class: 'ghost tiny', onclick: () => act(() => api('PATCH', `/checks/${c.id}/survey`, { status: closed ? 'open' : 'closed' })) }, t(closed ? 'sv.reopen' : 'sv.close'))));
+}
+
+/** The public page a respondent opens. No account; nothing about the founder or the idea is shown. */
+async function publicSurveyView(token) {
+  const root = document.getElementById('app');
+  const frame = (...kids) => {
+    root.replaceChildren(h('div', { class: 'ps' },
+      h('div', { class: 'ps-card' }, kids),
+      h('p', { class: 'ps-foot' }, h('a', { href: '#/' }, h('img', { src: '/logo-96.png', alt: '', width: 18, height: 18 }), t('sv.public.madeWith')))));
+  };
+  let s;
+  try { s = (await api('GET', '/public/surveys/' + encodeURIComponent(token))).survey; } catch (e) {
+    frame(h('h1', null, t('sv.public.notFound')), h('p', { class: 'muted' }, t('sv.public.notFoundText')));
+    return;
+  }
+  setLocale(s.language, false);
+  if (!s.open) { frame(h('h1', null, t('sv.public.closed')), h('p', { class: 'muted' }, t('sv.public.closedText'))); return; }
+  const err = h('div');
+  const boxes = s.questions.map((q, i) => h('textarea', { id: 'q' + i, rows: 3, maxlength: 1000 }));
+  // Hidden from people (and from screen readers); bots fill it in.
+  const trap = h('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', 'aria-hidden': 'true', class: 'ps-trap' });
+  const form = h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    err.replaceChildren();
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      await api('POST', `/public/surveys/${encodeURIComponent(token)}/responses`, { answers: boxes.map((b) => b.value), website: trap.value });
+      frame(h('div', { class: 'ps-done' }, h('h1', null, t('sv.public.thanks')), h('p', { class: 'muted' }, t('sv.public.thanksText')),
+        h('div', { class: 'ps-cta' }, h('p', null, t('sv.public.cta')), h('a', { class: 'btn primary', href: '#/' }, t('sv.public.ctaButton')))));
+      window.scrollTo(0, 0);
+    } catch (ex) {
+      btn.disabled = false;
+      err.append(alertBox('error', errText(ex)));
+    }
+  } },
+  s.questions.map((q, i) => h('div', { class: 'field' }, h('label', { for: 'q' + i }, h('span', { class: 'ps-n' }, String(i + 1)), q), boxes[i])),
+  trap, err,
+  h('button', { class: 'primary block', type: 'submit' }, t('sv.public.send')),
+  h('p', { class: 'ps-note muted' }, t('sv.public.privacy')));
+  frame(h('h1', null, t('sv.public.title')), h('p', { class: 'ps-intro' }, s.intro || t('sv.public.intro')), s.intro ? h('p', { class: 'muted small' }, t('sv.public.anonymous')) : null, form);
 }
 
 const LABEL_KIND = { verified: 'ok', sourced: 'ok', assumed: 'warn', missing: 'neutral' };
@@ -659,6 +763,8 @@ async function render() {
   clearTimeout(state.pollTimer);
   const hash = location.hash || '#/';
   try {
+    const survey = /^#\/s\/([\w-]+)$/.exec(hash);
+    if (survey) return await publicSurveyView(survey[1]);
     const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);
     if (reset) return resetView(decodeURIComponent(reset[1]));
     if (!state.user) {

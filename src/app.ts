@@ -16,6 +16,7 @@ import { AnalysisService } from './modules/analysis/service.ts';
 import { analysisRoutes } from './modules/analysis/routes.ts';
 import { ValidationService } from './modules/validation/service.ts';
 import { validationRoutes } from './modules/validation/routes.ts';
+import { SurveyService } from './modules/validation/surveys.ts';
 import { AccountService } from './modules/account/service.ts';
 import { accountRoutes } from './modules/account/routes.ts';
 import { createLogMailer, createResendMailer, type Mailer } from './modules/mail/index.ts';
@@ -67,7 +68,7 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
     ...identityRoutes(identity, cfg.secureCookies),
     ...ideasRoutes(ideas, cfg),
     ...analysisRoutes(analysis, usage),
-    ...validationRoutes(validation, analysis),
+    ...validationRoutes(validation, analysis, new SurveyService(db)),
     ...accountRoutes(account, cfg.secureCookies),
   ];
   const handler = createHandler({ routes, identity, publicDir: join(ROOT, 'public'), maxRequestsPerMinute: cfg.limits.maxRequestsPerMinute, trustProxy: cfg.trustProxy });

@@ -104,6 +104,28 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_evidence_check ON evidence(check_id, created_at);
   `,
+  // 3 (2026-12-01, approved by the founder): shareable survey link. New tables only. Respondents are anonymous (founder decision).
+  `
+  CREATE TABLE surveys (
+    id TEXT PRIMARY KEY,
+    check_id TEXT NOT NULL UNIQUE REFERENCES checks(id) ON DELETE CASCADE, -- one survey per check
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,             -- the secret part of the public link
+    language TEXT NOT NULL DEFAULT 'en',    -- language of the public page
+    intro TEXT NOT NULL DEFAULT '',         -- optional text from the founder shown above the questions
+    questions TEXT NOT NULL,                -- JSON array of strings
+    status TEXT NOT NULL DEFAULT 'open',    -- open | closed
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+  );
+  CREATE TABLE survey_responses (
+    id TEXT PRIMARY KEY,
+    survey_id TEXT NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+    answers TEXT NOT NULL,                  -- JSON array of strings, same order as the questions; no personal data asked
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_responses_survey ON survey_responses(survey_id, created_at);
+  `,
 ];
 
 export function openDb(path: string): Db {

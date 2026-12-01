@@ -5,10 +5,11 @@ const DAY = 86_400_000;
 export interface Stats {
   at: string;
   users: { total: number; new7d: number; new30d: number; active7d: number; active30d: number };
-  funnel: { signedUp: number; createdIdea: number; analysed: number; startedChecks: number; recordedEvidence: number; updatedWithEvidence: number };
+  funnel: { signedUp: number; createdIdea: number; analysed: number; startedChecks: number; sharedSurvey: number; gotSurveyAnswers: number; recordedEvidence: number; updatedWithEvidence: number };
   /** Of the users who signed up at least 7 (or 30) days ago: how many were active again 7 (or 30) or more days later. */
   retention: { week1: { eligible: number; returned: number }; day30: { eligible: number; returned: number } };
   analyses: { completed30d: number; failed30d: number; failureCodes30d: Record<string, number> };
+  surveys: { created: number; answers: number; answers7d: number };
   aiCostThisMonthUsd: number | null;
   cohorts: { week: string; signups: number; analysed: number; returnedAfter7d: number }[];
 }
@@ -56,6 +57,8 @@ export function computeStats(db: DatabaseSync, now: Date): Stats {
       createdIdea: n('SELECT COUNT(DISTINCT user_id) AS n FROM ideas'),
       analysed: n("SELECT COUNT(DISTINCT user_id) AS n FROM analyses WHERE status = 'completed'"),
       startedChecks: n('SELECT COUNT(DISTINCT user_id) AS n FROM checks'),
+      sharedSurvey: n('SELECT COUNT(DISTINCT user_id) AS n FROM surveys'),
+      gotSurveyAnswers: n('SELECT COUNT(DISTINCT s.user_id) AS n FROM surveys s WHERE EXISTS (SELECT 1 FROM survey_responses r WHERE r.survey_id = s.id)'),
       recordedEvidence: n('SELECT COUNT(DISTINCT user_id) AS n FROM evidence'),
       updatedWithEvidence: n("SELECT COUNT(DISTINCT user_id) AS n FROM analyses WHERE status = 'completed' AND json_extract(idea_snapshot, '$.evidenceUpdate') IS NOT NULL"),
     },
@@ -64,6 +67,11 @@ export function computeStats(db: DatabaseSync, now: Date): Stats {
       completed30d: n("SELECT COUNT(*) AS n FROM analyses WHERE status = 'completed' AND created_at >= ?", iso(t - 30 * DAY)),
       failed30d: n("SELECT COUNT(*) AS n FROM analyses WHERE status = 'failed' AND created_at >= ?", iso(t - 30 * DAY)),
       failureCodes30d: codes,
+    },
+    surveys: {
+      created: n('SELECT COUNT(*) AS n FROM surveys'),
+      answers: n('SELECT COUNT(*) AS n FROM survey_responses'),
+      answers7d: n('SELECT COUNT(*) AS n FROM survey_responses WHERE created_at >= ?', iso(t - 7 * DAY)),
     },
     // Unknown (null) when no AI call had a price, so nothing is invented.
     aiCostThisMonthUsd: cost.known ? Math.round((cost.sum ?? 0) * 100) / 100 : cost.n ? null : 0,
@@ -87,6 +95,8 @@ export function formatStats(s: Stats): string {
     step('Wrote an idea', f.createdIdea),
     step('Got an analysis', f.analysed),
     step('Started testing (checks)', f.startedChecks),
+    step('Shared a survey link', f.sharedSurvey),
+    step('Got survey answers', f.gotSurveyAnswers),
     step('Recorded what they learned', f.recordedEvidence),
     step('Updated the analysis', f.updatedWithEvidence),
     '',
@@ -96,6 +106,7 @@ export function formatStats(s: Stats): string {
     '',
     `Analyses in 30 days: ${s.analyses.completed30d} completed, ${s.analyses.failed30d} failed` +
       (Object.keys(s.analyses.failureCodes30d).length ? ` (${Object.entries(s.analyses.failureCodes30d).map(([k, v]) => `${k} ${v}`).join(', ')})` : ''),
+    `Survey links: ${s.surveys.created}, answers ${s.surveys.answers} (${s.surveys.answers7d} in the last 7 days). Each answer is a visit from someone who may not know Nexora yet.`,
     `AI cost this month: ${s.aiCostThisMonthUsd === null ? 'unknown (set the AI_PRICE_* variables)' : '$' + s.aiCostThisMonthUsd.toFixed(2)}`,
     '',
     'Weekly sign-up groups (week starting)   signed up   analysed   came back after 7 days',
