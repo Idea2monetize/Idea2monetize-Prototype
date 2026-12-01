@@ -540,5 +540,13 @@
   "ws.j.plan": "Plan",
   "ws.j.watch": "Takip",
   "ws.j.doneSr": "(tamamlandı)",
-  "dash.scoresPending": "Puanlar ilk analizden sonra burada görünür."
+  "dash.scoresPending": "Puanlar ilk analizden sonra burada görünür.",
+  "an.nav": "Rapor bölümleri",
+  "an.nav.overview": "Genel bakış",
+  "an.nav.next": "Neyi test etmeli",
+  "an.scoresSub": "1 zayıf, 10 güçlü. Her puanın nedeni yazılı.",
+  "an.swotSub": "Güçlü ve zayıf yönler fikrin kendisiyle ilgili; fırsatlar ve tehditler pazardan gelir.",
+  "an.reduceIt": "Nasıl azaltılır",
+  "an.ev.title": "İfadelerin kaynağı",
+  "an.ev.aria": "{s} web kaynaklı, {a} yapay zekâ çıkarımı, {v} sizin kanıtınız"
 }

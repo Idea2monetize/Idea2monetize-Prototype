@@ -30,6 +30,8 @@ Most new founders never check whether anyone wants their idea. They either ask f
 - the market, a SWOT and the main risks with ways to reduce them,
 - the questions you should answer first, each with a concrete way to test it and an interview script.
 
+<p align="center"><img src="docs/screenshots/report.png" alt="Analysis report with verdict, average score and where the statements come from" width="760"></p>
+
 Every statement is labelled: **Sourced** (linked to a page the search found), **Assumed** (the AI's own reasoning) or **Verified** (backed by your own evidence). The labels are checked by code, not left to the AI, and numbers are only allowed when a source states them.
 
 **3. Test it with real people.** The questions become a checklist. For each one you can:
@@ -47,6 +49,10 @@ Every statement is labelled: **Sourced** (linked to a page the search found), **
 **4. Update the analysis with your evidence.** Nexora re-scores the idea using what you found and shows what changed. Claims backed by your evidence become *Verified*. One update per idea per month is free.
 
 **5. Share the report.** One click makes a read-only link for a co-founder, teacher, mentor or investor. They see the analysis and how much you tested it (counts only), never your email, notes or survey answers. You can see how often it was opened and turn the link off at any time.
+
+**Your dashboard** shows every idea with its verdict, scores, test progress and what to do next.
+
+<p align="center"><img src="docs/screenshots/dashboard.png" alt="Dashboard with idea cards" width="760"></p>
 
 **6. Test with a landing page.** Make a one-page site for the idea with an "I want this" button. Nexora counts visits and button presses; interested visitors can leave their email (only with their consent), so you know who to contact first.
 

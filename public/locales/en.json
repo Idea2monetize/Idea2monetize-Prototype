@@ -540,5 +540,13 @@
   "ws.j.plan": "Plan",
   "ws.j.watch": "Watch",
   "ws.j.doneSr": "(done)",
-  "dash.scoresPending": "Scores appear here after the first analysis."
+  "dash.scoresPending": "Scores appear here after the first analysis.",
+  "an.nav": "Report sections",
+  "an.nav.overview": "Overview",
+  "an.nav.next": "What to test",
+  "an.scoresSub": "1 is weak, 10 is strong. Each score says why.",
+  "an.swotSub": "Strengths and weaknesses are about the idea itself; opportunities and threats come from the market.",
+  "an.reduceIt": "How to reduce it",
+  "an.ev.title": "Where the statements come from",
+  "an.ev.aria": "{s} from web sources, {a} AI reasoning, {v} your own evidence"
 }

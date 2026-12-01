@@ -1059,7 +1059,7 @@ function claimList(claims, sourcesById) {
 function sourcesSection(sources) {
   const usable = sources.filter((s) => safeUrl(s.url));
   if (!usable.length) return null;
-  return h('div', { class: 'card' }, h('h2', null, t('an.sources')), h('p', { class: 'muted' }, t('an.sourcesNote')),
+  return h('section', { class: 'card r-sec', id: 'r-sources' }, h('h2', null, t('an.sources')), h('p', { class: 'muted' }, t('an.sourcesNote')),
     h('ol', { class: 'sources' }, usable.map((s) => h('li', null, extLink(s.url, s.title), ' ', h('span', { class: 'muted' }, hostOf(s.url))))));
 }
 
@@ -1099,7 +1099,8 @@ async function analysisView(id) {
 function reportSections(r, { previousScores = null, planAction = null } = {}) {
   const sources = r.sources || []; // analyses made before research existed have no sources
   const sourcesById = Object.fromEntries(sources.map((s) => [s.id, s]));
-  const section = (title, ...kids) => h('div', { class: 'card' }, h('h2', null, title), ...kids);
+  const section = (id, title, sub, ...kids) => h('section', { class: 'card r-sec', id: 'r-' + id, 'aria-labelledby': 'r-' + id + '-h' },
+    h('div', { class: 'r-sec-head' }, h('h2', { id: 'r-' + id + '-h' }, title), sub ? h('p', { class: 'muted' }, sub) : null), ...kids);
   const prevScore = Object.fromEntries((previousScores || []).map((p) => [p.dimension, p.score]));
   const delta = (s) => {
     const before = prevScore[s.dimension];
@@ -1108,27 +1109,50 @@ function reportSections(r, { previousScores = null, planAction = null } = {}) {
     return h('span', { class: 'delta ' + (d > 0 ? 'up' : 'down'), title: t('an.was', { score: before }) }, (d > 0 ? '+' : '−') + Math.abs(d));
   };
   const plan = r.validationPlan || (r.questionsToValidate || []).map((question) => ({ question, action: '' }));
+  const avg = r.scores.length ? r.scores.reduce((a, s) => a + s.score, 0) / r.scores.length : 0;
+  const ev = r.evidence || { verified: 0, sourced: 0, assumed: 0 };
+  const evTotal = (ev.verified || 0) + (ev.sourced || 0) + (ev.assumed || 0);
+  const evBar = h('div', { class: 'ev-bar', role: 'img', 'aria-label': t('an.ev.aria', { s: ev.sourced || 0, a: ev.assumed || 0, v: ev.verified || 0 }) },
+    [['verified', ev.verified], ['sourced', ev.sourced], ['assumed', ev.assumed]].filter(([, n]) => n > 0).map(([k, n]) => { const x = h('span', { class: 'ev-' + k }); x.style.flexGrow = String(n); return x; }));
+  const evLegend = h('ul', { class: 'ev-legend' }, [['verified', ev.verified], ['sourced', ev.sourced], ['assumed', ev.assumed]].filter(([k, n]) => n > 0 || k !== 'verified')
+    .map(([k, n]) => h('li', null, h('span', { class: 'ev-dot ev-' + k, 'aria-hidden': 'true' }), t('label.' + k), h('strong', { class: 'num' }, String(n || 0)))));
+  const nav = h('nav', { class: 'r-nav', 'aria-label': t('an.nav') }, [
+    ['overview', 'an.nav.overview'], ['scores', 'an.scorecard'], ['market', 'an.market'], ['swot', 'an.swot'], ['risks', 'an.risks'], ['next', 'an.nav.next'], ...(sources.length ? [['sources', 'an.sources']] : []),
+  ].map(([id, k]) => h('button', { type: 'button', onclick: () => document.getElementById('r-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, t(k))));
+  const SWOT_LETTER = { strengths: 'S', weaknesses: 'W', opportunities: 'O', threats: 'T' };
+  const LEVEL_KIND = { high: 'bad', medium: 'warn', low: 'ok' };
   return [
-    section(t('an.assessment'),
-      h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[r.assessment.grade] }, t('grade.' + r.assessment.grade)),
-        h('span', { class: 'muted' }, t('an.classification', { type: t('type.' + r.classification.type), sector: r.classification.sector }), ' · ', t('an.confidence', { level: t('conf.' + r.confidence) }))),
-      h('p', null, r.summary), h('p', null, r.assessment.rationale),
-      h('h3', null, t('an.whatWouldChange')), h('ul', { class: 'plain' }, r.assessment.whatWouldChange.map((x) => h('li', null, x)))),
-    section(t('an.scorecard'), h('div', { class: 'grid cols-2' }, r.scores.map((s) =>
-      h('div', { class: 'score' }, h('strong', null, t('dim.' + s.dimension)), h('span', null, delta(s), `${s.score}/10`),
-        h('div', { class: 'bar' }, (() => { const b = h('span'); b.style.width = s.score * 10 + '%'; return b; })()),
-        h('div', { class: 'why' }, s.explanation))))),
-    section(t('an.market'), h('div', { class: 'grid cols-3' },
-      [['an.targetAudience', r.market.targetAudience], ['an.competitors', r.market.competitors], ['an.trends', r.market.trends]].map(([k, c]) => h('div', null, h('h3', null, t(k)), claimList(c, sourcesById))))),
-    section(t('an.swot'), h('div', { class: 'grid swot-grid' }, ['strengths', 'weaknesses', 'opportunities', 'threats'].map((k) => h('div', null, h('h3', null, t('swot.' + k)), claimList(r.swot[k], sourcesById))))),
-    section(t('an.risks'), r.risks.map((x) => h('div', { class: 'risk' },
-      h('div', { class: 'row' }, h('strong', null, t('risk.cat.' + x.category)), h('span', { class: 'badge ' + (x.level === 'high' ? 'bad' : x.level === 'medium' ? 'warn' : 'ok') }, t('risk.level.' + x.level))),
-      h('p', null, x.description), h('p', { class: 'muted' }, t('an.mitigation') + ': ' + x.mitigation)))),
-    h('div', { class: 'grid cols-2' },
-      section(t('an.uncertainties'), h('ul', { class: 'plain' }, r.uncertainties.map((x) => h('li', null, x)))),
-      section(t('an.questions'), h('ul', { class: 'plain plan' }, plan.map((x) => h('li', null, h('span', null, x.question), x.action ? h('span', { class: 'muted' }, x.action) : null))), planAction)),
+    nav,
+    h('section', { class: 'card r-hero', id: 'r-overview', 'aria-label': t('an.assessment') },
+      h('div', { class: 'r-hero-main' },
+        h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[r.assessment.grade] }, t('grade.' + r.assessment.grade)),
+          h('span', { class: 'muted' }, t('an.classification', { type: t('type.' + r.classification.type), sector: r.classification.sector }))),
+        h('p', { class: 'r-lead' }, r.summary),
+        h('p', { class: 'r-rationale' }, r.assessment.rationale),
+        r.assessment.whatWouldChange.length ? h('div', { class: 'r-change' }, h('h3', null, t('an.whatWouldChange')), h('ul', { class: 'plain' }, r.assessment.whatWouldChange.map((x) => h('li', null, x)))) : null),
+      h('aside', { class: 'r-hero-side' },
+        h('div', { class: 'r-avg' }, h('span', { class: 'big num' }, avg.toFixed(1)), h('span', { class: 'of' }, t('dash.avgOf'))),
+        h('div', { class: 'r-conf' }, t('an.confidence', { level: t('conf.' + r.confidence) })),
+        evTotal ? h('div', { class: 'r-ev' }, h('div', { class: 'r-ev-title' }, t('an.ev.title')), evBar, evLegend) : null)),
+    section('scores', t('an.scorecard'), t('an.scoresSub'), h('div', { class: 'score-tiles' }, r.scores.map((s) =>
+      h('div', { class: 'score-tile' },
+        h('div', { class: 'st-head' }, h('span', { class: 'st-name' }, t('dim.' + s.dimension)), h('span', { class: 'st-val num' }, delta(s), h('strong', null, String(s.score)), h('span', { class: 'of' }, '/10'))),
+        bar(s.score * 10),
+        h('p', { class: 'st-why' }, s.explanation))))),
+    section('market', t('an.market'), null, h('div', { class: 'market-cols' },
+      [['an.targetAudience', r.market.targetAudience], ['an.competitors', r.market.competitors], ['an.trends', r.market.trends]].map(([k, c]) => h('div', { class: 'market-col' }, h('h3', null, t(k)), claimList(c, sourcesById))))),
+    section('swot', t('an.swot'), t('an.swotSub'), h('div', { class: 'swot-quads' }, ['strengths', 'weaknesses', 'opportunities', 'threats'].map((k) =>
+      h('div', { class: 'quad q-' + k }, h('h3', null, h('span', { class: 'q-letter', 'aria-hidden': 'true' }, SWOT_LETTER[k]), t('swot.' + k)), claimList(r.swot[k], sourcesById))))),
+    section('risks', t('an.risks'), null, h('div', { class: 'risk-cards' }, [...r.risks].sort((a, b) => ['high', 'medium', 'low'].indexOf(a.level) - ['high', 'medium', 'low'].indexOf(b.level)).map((x) =>
+      h('div', { class: 'risk-card lvl-' + x.level },
+        h('div', { class: 'row between' }, h('strong', null, t('risk.cat.' + x.category)), h('span', { class: 'badge ' + LEVEL_KIND[x.level] }, t('risk.level.' + x.level))),
+        h('p', null, x.description),
+        h('div', { class: 'mitigation' }, h('span', { class: 'r-label' }, t('an.reduceIt')), h('p', null, x.mitigation)))))),
+    h('div', { class: 'r-two', id: 'r-next' },
+      section('questions', t('an.questions'), null, h('ol', { class: 'q-list' }, plan.map((x) => h('li', null, h('strong', null, x.question), x.action ? h('span', { class: 'muted' }, x.action) : null))), planAction),
+      section('unknowns', t('an.uncertainties'), null, h('ul', { class: 'plain' }, r.uncertainties.map((x) => h('li', null, x))))),
     sourcesSection(sources),
-    h('p', { class: 'muted' }, t('an.financeNote')),
+    h('p', { class: 'muted r-foot' }, t('an.financeNote')),
   ];
 }
 
