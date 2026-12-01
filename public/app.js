@@ -249,28 +249,77 @@ function reportExcerpt(wide = false) {
     h('div', { class: 'report-foot' }, t('auth.preview.foot')));
 }
 
+/** Six small score bars (2 columns × 3 rows) with the dimension name and the number. */
+function scoreMini(scores) {
+  return h('div', { class: 'score-mini' }, scores.map((x) => h('div', { class: 'sm-row' },
+    h('span', { class: 'sm-name' }, t('dim.' + x.dimension)), bar(x.score * 10), h('span', { class: 'sm-num num' }, String(x.score)))));
+}
+/** What the founder should do next with this idea, as [text, hash]. */
+function nextStepFor(i) {
+  if (!i.latest) return [t(i.analysisCount ? 'dash.next.waiting' : 'dash.next.analyse'), `#/ideas/${i.id}`];
+  if (!i.checksTotal) return [t('dash.next.checklist'), `#/ideas/${i.id}`];
+  if (i.checksDone < i.checksTotal) return [t('dash.next.test', { done: i.checksDone, total: i.checksTotal }), `#/ideas/${i.id}`];
+  return [t('dash.next.update'), `#/ideas/${i.id}`];
+}
+function ideaCard(i) {
+  const L = i.latest;
+  const [next] = nextStepFor(i);
+  return h('a', { class: 'idea-card', href: `#/ideas/${i.id}` },
+    h('div', { class: 'ic-top' },
+      L ? h('span', { class: 'badge ' + GRADE_KIND[L.grade] }, t('grade.' + L.grade)) : h('span', { class: 'badge neutral' }, t('dash.never')),
+      i.watching ? h('span', { class: 'badge watch-b' }, t('dash.watching')) : null,
+      h('span', { class: 'spacer' }),
+      h('span', { class: 'ic-date' }, fmtDay(i.lastAnalysisAt || i.updatedAt))),
+    h('h3', { class: 'ic-title' }, i.title),
+    h('p', { class: 'ic-desc' }, i.description),
+    L ? h('div', { class: 'ic-scores' },
+      h('div', { class: 'ic-avg' }, h('span', { class: 'big num' }, L.average.toFixed(1)), h('span', { class: 'of' }, t('dash.avgOf'))),
+      scoreMini(L.scores)) : h('div', { class: 'ic-scores pending' }, t('dash.scoresPending')),
+    h('div', { class: 'ic-foot' },
+      i.checksTotal ? h('div', { class: 'ic-tests' }, h('span', null, t('dash.validation', { done: i.checksDone, total: i.checksTotal })), bar((i.checksDone / i.checksTotal) * 100)) : null,
+      h('div', { class: 'ic-next' }, h('span', { class: 'ic-next-label' }, t('dash.next')), ' ', next, h('span', { 'aria-hidden': 'true', class: 'arrow' }, '→'))));
+}
+
 async function dashboardView() {
   shell(loading(), 'dash');
   const [ideas, usage] = await Promise.all([api('GET', '/ideas'), api('GET', '/usage')]);
   const u = state.usage = usage.usage;
-  const usageLine = h('div', { class: 'usage-line', title: t('usage.resets', { date: fmtDay(u.resetsAt) }) },
-    h('span', { class: 'num' }, t('usage.line', { used: u.creditsUsed, limit: u.creditsLimit })),
-    bar(u.creditsLimit ? Math.min(100, (u.creditsUsed / u.creditsLimit) * 100) : 100));
-  const list = ideas.ideas.length
-    ? h('div', { class: 'list' }, ideas.ideas.map((i) =>
-        h('a', { class: 'list-row', href: `#/ideas/${i.id}` },
-          h('div', null, h('div', { class: 'title' }, i.title), h('div', { class: 'desc' }, i.description)),
-          h('div', { class: 'meta' }, i.checksTotal ? h('div', { class: 'val-meta' }, t('dash.validation', { done: i.checksDone, total: i.checksTotal })) : null, h('div', null, t('dash.analysisCount', { n: i.analysisCount })), h('div', null, i.lastAnalysisAt ? fmtDate(i.lastAnalysisAt) : t('dash.never'))))))
-    : h('div', { class: 'card empty' }, h('h2', null, t('dash.empty.title')), h('p', { class: 'muted' }, t('dash.empty.text')),
-        h('ol', null, h('li', null, t('auth.step1.title')), h('li', null, t('auth.step2.title')), h('li', null, t('auth.step3.title'))),
-        h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')));
+  const list = ideas.ideas;
   let flash = null;
   try { flash = sessionStorage.getItem('nexora.flash'); sessionStorage.removeItem('nexora.flash'); } catch { /* storage unavailable */ }
-  shell(h('div', { class: 'stack' },
-    flash ? alertBox('info', t(flash)) : null,
-    h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('dash.title')), h('p', { class: 'muted' }, t('dash.subtitle'))),
-      h('div', { class: 'actions' }, usageLine, ideas.ideas.length ? h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')) : null)),
-    list), 'dash');
+  const head = h('div', { class: 'page-head' },
+    h('div', null, h('h1', null, t('dash.title')), h('p', { class: 'muted' }, t('dash.subtitle'))),
+    list.length ? h('a', { class: 'btn primary', href: '#/ideas/new' }, '+ ' + t('nav.newIdea')) : null);
+
+  if (!list.length) {
+    const example = (n) => h('button', { type: 'button', class: 'chip', onclick: () => { setDraft(t(`new.ex${n}.text`)); location.hash = '#/ideas/new'; } }, t(`new.ex${n}.label`));
+    shell(h('div', { class: 'stack' }, flash ? alertBox('info', t(flash)) : null, head,
+      h('div', { class: 'card welcome' },
+        h('div', { class: 'welcome-copy' },
+          h('span', { class: 'eyebrow' }, t('dash.welcome.eyebrow')),
+          h('h2', null, t('dash.empty.title')),
+          h('p', { class: 'muted' }, t('dash.empty.text')),
+          h('a', { class: 'btn primary large', href: '#/ideas/new' }, t('dash.empty.cta')),
+          h('p', { class: 'muted small-gap' }, t('new.examples')),
+          h('div', { class: 'chips' }, [1, 2, 3, 4].map(example))),
+        h('ol', { class: 'journey' },
+          [['1', 'dash.j1'], ['2', 'dash.j2'], ['3', 'dash.j3'], ['4', 'dash.j4']].map(([n, k]) =>
+            h('li', null, h('span', { class: 'j-n' }, n), h('div', null, h('strong', null, t(k + '.title')), h('p', null, t(k + '.text')))))))), 'dash');
+    return;
+  }
+
+  const done = list.reduce((a, i) => a + (i.checksDone || 0), 0);
+  const total = list.reduce((a, i) => a + (i.checksTotal || 0), 0);
+  const watched = list.find((i) => i.watching);
+  const tile = (label, value, sub, extra) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value num' }, value), extra || null, sub ? h('div', { class: 'tile-sub' }, sub) : null);
+  const tiles = h('div', { class: 'tiles' },
+    tile(t('dash.tile.ideas'), String(list.length), t('dash.tile.analysed', { n: list.filter((i) => i.latest).length })),
+    tile(t('dash.tile.left'), `${u.creditsRemaining}/${u.creditsLimit}`, t('usage.resets', { date: fmtDay(u.resetsAt) }), bar(u.creditsLimit ? (u.creditsRemaining / u.creditsLimit) * 100 : 0)),
+    tile(t('dash.tile.tests'), total ? `${done}/${total}` : '–', total ? t('dash.tile.testsSub') : t('dash.tile.testsNone')),
+    tile(t('dash.tile.watch'), watched ? t('dash.tile.on') : t('dash.tile.off'), watched ? watched.title : t('dash.tile.watchNone')));
+  shell(h('div', { class: 'stack' }, flash ? alertBox('info', t(flash)) : null, head, tiles,
+    h('div', { class: 'idea-grid' }, list.map(ideaCard),
+      h('a', { class: 'idea-card add', href: '#/ideas/new' }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), h('span', null, t('nav.newIdea'))))), 'dash');
 }
 
 /** A title from the first sentence of the description, so the user does not have to write one. */
@@ -377,9 +426,34 @@ async function ideaFormView(id) {
 const STATUS_KIND = { queued: 'neutral', running: 'warn', completed: 'ok', failed: 'bad' };
 const GRADE_KIND = { promising: 'ok', needs_work: 'warn', high_risk: 'bad' };
 
+/** The steps of working on an idea, with where the founder is now. Buttons scroll to each part of the page. */
+function journey(sum, analyses) {
+  const analysed = !!sum.latest;
+  const running = analyses.some((a) => a.status === 'queued' || a.status === 'running');
+  const tested = sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal;
+  const steps = [
+    ['ws.j.describe', 'done', null, null],
+    ['ws.j.analyse', analysed ? 'done' : running ? 'now' : 'now', null, analysed ? null : 'top'],
+    ['ws.j.test', tested ? 'done' : analysed ? 'now' : 'later', sum.checksTotal ? `${sum.checksDone}/${sum.checksTotal}` : null, 'validate'],
+    ['ws.j.plan', tested ? 'now' : 'later', null, 'next'],
+    ['ws.j.watch', sum.watching ? 'done' : 'later', null, 'watch'],
+  ];
+  // only the first unfinished step is "now"
+  let seen = false;
+  for (const st of steps) { if (st[1] === 'now') { if (seen) st[1] = 'later'; seen = true; } }
+  return h('ol', { class: 'steps' }, steps.map(([k, st, count, target], n) =>
+    h('li', { class: 'step ' + st, 'aria-current': st === 'now' ? 'step' : null },
+      h('button', { type: 'button', class: 'step-btn', onclick: () => target === 'top' ? window.scrollTo({ top: 0, behavior: 'smooth' }) : target && document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
+        h('span', { class: 'step-dot', 'aria-hidden': 'true' }, st === 'done' ? '✓' : String(n + 1)),
+        h('span', { class: 'step-text' }, h('span', { class: 'step-name' }, t(k)), count ? h('span', { class: 'step-count num' }, count) : null),
+        st === 'done' ? h('span', { class: 'sr-only' }, t('ws.j.doneSr')) : null))));
+}
+
 async function workspaceView(id) {
   shell(loading(), 'dash');
-  const [{ idea }, { analyses }, { usage }] = await Promise.all([api('GET', '/ideas/' + id), api('GET', `/ideas/${id}/analyses`), api('GET', '/usage')]);
+  const [{ idea }, { analyses }, { usage }, { ideas: all }] = await Promise.all([api('GET', '/ideas/' + id), api('GET', `/ideas/${id}/analyses`), api('GET', '/usage'), api('GET', '/ideas')]);
+  const sum = all.find((i) => i.id === id) || {};
+  const L = sum.latest;
   const err = h('div');
   const langSel = h('select', { id: 'outlang', class: 'inline' }, LOCALES.map((l) => h('option', { value: l, selected: l === state.locale }, t('lang.' + l))));
   const runBtn = h('button', {
@@ -412,9 +486,27 @@ async function workspaceView(id) {
           err.replaceChildren();
           try { await api('DELETE', '/ideas/' + id); location.hash = '#/'; } catch (ex) { err.append(alertBox('error', errText(ex))); }
         } }, t('ws.delete')))),
-    h('div', { class: 'grid cols-2' },
+    journey(sum, analyses),
+    L ? h('div', { class: 'ws-top' },
+      h('div', { class: 'card latest' },
+        h('div', { class: 'row between' }, h('h2', null, t('ws.latest')), h('span', { class: 'muted' }, fmtDate(L.createdAt))),
+        h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[L.grade] }, t('grade.' + L.grade)),
+          L.confidence ? h('span', { class: 'muted' }, t('an.confidence', { level: t('conf.' + L.confidence) })) : null),
+        h('div', { class: 'latest-body' },
+          h('div', { class: 'ic-avg' }, h('span', { class: 'big num' }, L.average.toFixed(1)), h('span', { class: 'of' }, t('dash.avgOf'))),
+          scoreMini(L.scores)),
+        L.summary ? h('p', { class: 'latest-sum' }, L.summary) : null,
+        h('a', { class: 'btn primary', href: `#/analyses/${L.analysisId}` }, t('ws.openReport'))),
+      h('div', { class: 'ws-side' },
+        h('div', { class: 'card' }, h('h2', null, t('ws.runAgain')), err,
+          h('p', { class: 'muted' }, t('ws.runAgainText')),
+          h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
+          h('p', { class: 'muted' }, usage.creditsRemaining > 0 ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits')), runBtn),
+        h('details', { class: 'card details-card' }, h('summary', null, h('h2', null, t('ws.details'))), details)))
+    : h('div', { class: 'grid cols-2' },
       h('div', { class: 'card' }, h('h2', null, t('ws.details')), details),
-      h('div', { class: 'card' }, h('h2', null, t('ws.run')), err,
+      h('div', { class: 'card run-first' }, h('h2', null, t('ws.run')), err,
+        h('p', { class: 'muted' }, t('ws.runFirstText')),
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
         h('p', { class: 'muted' }, usage.creditsRemaining > 0 ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits')), runBtn)),
     validationCard(id, analyses.some((a) => a.status === 'completed'), idea),

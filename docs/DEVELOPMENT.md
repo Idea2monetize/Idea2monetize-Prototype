@@ -55,7 +55,7 @@ See [docs/DEPLOY.md](DEPLOY.md): a `Dockerfile`, the settings a server needs, an
 
 ## Tests
 ```bash
-npm test                     # 65 unit and API tests, no network needed, never calls a real AI provider
+npm test                     # 66 unit and API tests, no network needed, never calls a real AI provider
 node tests/e2e/smoke.cjs     # optional browser test (needs Playwright; see the file header)
 ```
 

@@ -345,3 +345,27 @@ test('usage numbers include landing pages, the market watch and next steps', asy
     assert.ok(IDEA.title);
   } finally { await app.close(); }
 });
+
+test('dashboard list: each idea carries its latest verdict, scores and whether it is watched', async () => {
+  const app = await startApp();
+  try {
+    const { u, idea } = await analysedIdea(app);
+    const fresh = await createIdea(app, u.token);
+    const other = await registerUser(app);
+    await createIdea(app, other.token);
+    let ideas = (await api(app, 'GET', '/api/v1/ideas', { token: u.token })).json.ideas;
+    assert.equal(ideas.length, 2);
+    const done = ideas.find((i: { id: string }) => i.id === idea.id);
+    assert.ok(done.latest.analysisId);
+    assert.ok(['promising', 'needs_work', 'high_risk'].includes(done.latest.grade));
+    assert.equal(done.latest.scores.length, 6);
+    const avg = done.latest.scores.reduce((a: number, s: { score: number }) => a + s.score, 0) / 6;
+    assert.equal(done.latest.average, Math.round(avg * 10) / 10);
+    assert.equal(done.watching, false);
+    assert.equal(ideas.find((i: { id: string }) => i.id === fresh.id).latest, null);
+    await api(app, 'POST', `/api/v1/ideas/${idea.id}/watch`, { token: u.token, body: {} });
+    await app.watch.idle();
+    ideas = (await api(app, 'GET', '/api/v1/ideas', { token: u.token })).json.ideas;
+    assert.equal(ideas.find((i: { id: string }) => i.id === idea.id).watching, true);
+  } finally { await app.close(); }
+});
