@@ -81,12 +81,12 @@ function shell(content, active) {
   root.append(
     h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' },
       brand(),
-      h('nav', { class: 'nav' }, link('#/', t('nav.dashboard'), 'dash'), link('#/ideas/new', t('nav.newIdea'), 'new'), link('#/account', t('nav.account'), 'account')),
+      h('nav', { class: 'nav' }, link('#/home', t('nav.home'), 'home'), link('#/', t('nav.dashboard'), 'dash'), link('#/ideas/new', t('nav.newIdea'), 'new'), link('#/account', t('nav.account'), 'account')),
       langSelect(),
       h('button', { class: 'ghost', onclick: async () => { await api('POST', '/auth/logout').catch(() => {}); state.user = null; location.hash = '#/login'; render(); } }, t('nav.logout')))),
-    h('main', null, content));
+    h('main', { class: active === 'home' ? 'full' : null }, content));
 }
-const brand = () => h('a', { class: 'brand', href: '#/' }, h('img', { class: 'brand-mark', src: '/logo-96.png', alt: '', width: 30, height: 30 }), h('span', { class: 'brand-name' }, t('app.name')));
+const brand = () => h('a', { class: 'brand', href: state.user ? '#/home' : '#/' }, h('img', { class: 'brand-mark', src: '/logo-96.png', alt: '', width: 30, height: 30 }), h('span', { class: 'brand-name' }, t('app.name')));
 const loading = () => h('p', { class: 'muted', role: 'status' }, t('common.loading'));
 const alertBox = (kind, text) => h('div', { class: 'alert ' + kind, role: kind === 'error' ? 'alert' : 'note' }, text);
 
@@ -1123,12 +1123,14 @@ async function sharedReportView(token) {
 /** Home hero: type the idea first; it is kept through sign-up and filled in on the new-idea page. */
 function tryBox() {
   const input = h('input', { type: 'text', class: 'try-input', placeholder: t('home.try.placeholder'), 'aria-label': t('home.try.placeholder'), maxlength: 600, value: getDraft() });
-  return h('form', { class: 'try', onsubmit: (e) => { e.preventDefault(); setDraft(input.value.trim()); location.hash = '#/register'; } },
+  return h('form', { class: 'try', onsubmit: (e) => { e.preventDefault(); setDraft(input.value.trim()); location.hash = state.user ? '#/ideas/new' : '#/register'; } },
     input, h('button', { class: 'primary', type: 'submit' }, t('home.try.button')));
 }
 
 function homeView() {
-  const ctas = () => h('div', { class: 'ctas' }, h('a', { class: 'btn primary large', href: '#/register' }, t('home.cta.start')), h('a', { class: 'btn large', href: '#/login' }, t('auth.login')));
+  const ctas = () => state.user
+    ? h('div', { class: 'ctas' }, h('a', { class: 'btn primary large', href: '#/ideas/new' }, t('nav.newIdea')), h('a', { class: 'btn large', href: '#/' }, t('home.cta.dashboard')))
+    : h('div', { class: 'ctas' }, h('a', { class: 'btn primary large', href: '#/register' }, t('home.cta.start')), h('a', { class: 'btn large', href: '#/login' }, t('auth.login')));
   const head = (title, text) => h('div', { class: 'sec-head' }, h('h2', null, title), text ? h('p', null, text) : null);
   const card = (n, title, text) => h('div', { class: 'feature' }, n ? h('span', { class: 'step-n' }, n) : null, h('h3', null, title), h('p', null, text));
   const faq = (q, a) => h('details', null, h('summary', null, q), h('p', null, a));
@@ -1196,7 +1198,7 @@ async function render() {
     const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);
     if (reset) return resetView(decodeURIComponent(reset[1]));
     if (!state.user) {
-      if (hash === '#/' || hash === '#') return homeView();
+      if (hash === '#/' || hash === '#' || hash === '#/home') return homeView();
       if (hash === '#/forgot') return forgotView();
       authView(hash === '#/register' ? 'register' : 'login');
       if (hash !== '#/register' && hash !== '#/login') location.hash = '#/login';
@@ -1204,6 +1206,7 @@ async function render() {
     }
     let m;
     if (hash === '#/login' || hash === '#/register' || hash === '#/forgot') { location.hash = '#/'; return; }
+    if (hash === '#/home') return homeView();
     if (hash === '#/account') return accountView();
     if (hash === '#/' || hash === '') return await dashboardView();
     if (hash === '#/ideas/new') return await newIdeaView();

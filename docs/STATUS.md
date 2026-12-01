@@ -30,6 +30,7 @@ Last updated: 2026-12-01 (accounts, usage numbers and hosting preparation; still
 | Account deletion, data download | Implemented, **tested** (API tests and a Chrome run) | |
 | Survey link (public answer page, anonymous answers, answers as evidence) | Implemented, **tested** (API tests and a Chrome run: desktop founder, phone respondent) | How the real model weighs survey answers is unverified |
 | Shared report links (read-only, counts-only validation progress, view count, turn off) | Implemented, **tested** (API tests and a Chrome run: owner desktop, visitor desktop and phone) | |
+| Home page reachable when signed in ("Home" in the top bar and the logo; its buttons lead to New idea and the dashboard) | Implemented, **tested** (Chrome run: desktop and phone) | |
 | Landing-page test (public one-page site, visit and button counts, emails with consent, numbers as evidence) | Implemented, **tested** (API tests and a Chrome run: owner desktop, visitor desktop and phone) | How the real model weighs the numbers is unverified |
 | Weekly market watch (one idea per account, page + email) | Implemented, **tested with the mock** | Real search quality and cost per run unknown; the email goes out only with a real mailer (`resend`) |
 | First-customers plan (free, one per analysis) | Implemented, **tested with the mock** | Real plan quality unknown |
