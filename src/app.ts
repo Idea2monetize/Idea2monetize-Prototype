@@ -22,6 +22,12 @@ import { WatchService } from './modules/watch/service.ts';
 import { watchRoutes } from './modules/watch/routes.ts';
 import { NextStepsService } from './modules/nextsteps/service.ts';
 import { nextStepsRoutes } from './modules/nextsteps/routes.ts';
+import { GrillService } from './modules/grill/service.ts';
+import { grillRoutes } from './modules/grill/routes.ts';
+import { PivotService } from './modules/pivots/service.ts';
+import { pivotRoutes } from './modules/pivots/routes.ts';
+import { PricingService } from './modules/pricing/service.ts';
+import { pricingRoutes } from './modules/pricing/routes.ts';
 import { SharingService } from './modules/sharing/service.ts';
 import { sharingRoutes } from './modules/sharing/routes.ts';
 import { AccountService } from './modules/account/service.ts';
@@ -57,7 +63,7 @@ export function createMailer(cfg: Config): Mailer {
 
 export interface App {
   server: Server; db: Db; cfg: Config; analysis: AnalysisService; usage: UsageService; provider: AiProvider;
-  watch: WatchService; nextSteps: NextStepsService; landing: LandingService;
+  watch: WatchService; nextSteps: NextStepsService; landing: LandingService; grill: GrillService; pivots: PivotService;
 }
 
 /** Composition root: the only place where modules are wired together. */
@@ -75,6 +81,9 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
   const watch = new WatchService(db, cfg, gateway, mailer);
   const nextSteps = new NextStepsService(db, cfg, gateway, validation);
   nextSteps.recoverInterrupted();
+  const grill = new GrillService(db, gateway, usage, validation);
+  const pivots = new PivotService(db, gateway, usage);
+  pivots.recoverInterrupted();
   const routes = [
     route('GET', '/api/v1/health', false, () => ({ body: { ok: true, aiProvider: provider.name } })),
     ...identityRoutes(identity, cfg.secureCookies),
@@ -83,11 +92,14 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
     ...validationRoutes(validation, analysis, new SurveyService(db), landing),
     ...watchRoutes(watch),
     ...nextStepsRoutes(nextSteps),
+    ...grillRoutes(grill),
+    ...pivotRoutes(pivots),
+    ...pricingRoutes(new PricingService(db)),
     ...accountRoutes(account, cfg.secureCookies),
     ...sharingRoutes(new SharingService(db)),
   ];
   const handler = createHandler({ routes, identity, publicDir: join(ROOT, 'public'), maxRequestsPerMinute: cfg.limits.maxRequestsPerMinute, trustProxy: cfg.trustProxy });
-  return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider, watch, nextSteps, landing };
+  return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider, watch, nextSteps, landing, grill, pivots };
 }
 
 export { loadConfig };

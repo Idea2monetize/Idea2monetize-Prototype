@@ -60,6 +60,10 @@ Every statement is labelled: **Sourced** (linked to a page the search found), **
 
 **8. Weekly market watch.** Turn it on for one idea, and every week Nexora searches the web for news about your competitors and market and sends you a short summary with sources.
 
+**9. Stress-test it.** The **investor grill** is a practice round with a sceptical investor: five hard questions, one at a time, each answer rated, then a scorecard with your weak spots. The **pivot explorer** shows 3-4 other versions of your idea (another customer, a smaller start, another way to earn), each with quick scores, and turns any of them into a new idea in one click.
+
+**10. Idea battle.** Put 2-3 analysed ideas side by side: scores on one chart, the biggest risks next to each other, and which one to test first and why.
+
 **Also:** English and Turkish; private workspaces (only you see your ideas); password reset; download all your data or delete your account at any time.
 
 ## Run it
@@ -81,11 +85,12 @@ Without an AI key everything works with an **offline stand-in** that writes plac
 | Validation checklist, survey links, evidence updates | Built and tested |
 | Shareable read-only reports | Built and tested |
 | Landing-page test, first-customers plan, cost/profit calculator, weekly market watch | Built; AI parts tested with the offline stand-in only |
+| Investor grill, pivot explorer, idea battle | Built; AI parts tested with the offline stand-in only |
 | Accounts, password reset, data download and deletion | Built and tested |
 | English and Turkish | Built and tested |
 | Real AI quality and cost | Not measured yet |
 | Online hosting | Prepared ([docs/DEPLOY.md](docs/DEPLOY.md)), not deployed |
-| Payments | Not started |
+| Payments | Not started; a pricing page with a "Get Pro" waiting list tests interest first (nobody is charged) |
 
 Details: [docs/STATUS.md](docs/STATUS.md).
 

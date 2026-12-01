@@ -14,6 +14,7 @@ export interface Stats {
   landingPages: { pages: number; visits: number; clicks: number; signups: number };
   marketWatch: { watching: number; reports30d: number; failed30d: number };
   nextSteps: { customerPlans: number; calculators: number };
+  advanced: { grillsStarted: number; grillsFinished: number; grillUsers: number; pivotSets: number; proInterest: number };
   aiCostThisMonthUsd: number | null;
   cohorts: { week: string; signups: number; analysed: number; returnedAfter7d: number }[];
 }
@@ -92,6 +93,13 @@ export function computeStats(db: DatabaseSync, now: Date): Stats {
       customerPlans: n("SELECT COUNT(*) AS n FROM customer_plans WHERE status = 'completed'"),
       calculators: n('SELECT COUNT(*) AS n FROM idea_numbers'),
     },
+    advanced: {
+      grillsStarted: n("SELECT COUNT(*) AS n FROM grill_sessions WHERE status != 'failed'"),
+      grillsFinished: n("SELECT COUNT(*) AS n FROM grill_sessions WHERE status = 'finished'"),
+      grillUsers: n("SELECT COUNT(DISTINCT user_id) AS n FROM grill_sessions WHERE status != 'failed'"),
+      pivotSets: n("SELECT COUNT(*) AS n FROM pivot_sets WHERE status = 'completed'"),
+      proInterest: n('SELECT COUNT(*) AS n FROM pro_interest'),
+    },
     surveys: {
       created: n('SELECT COUNT(*) AS n FROM surveys'),
       answers: n('SELECT COUNT(*) AS n FROM survey_responses'),
@@ -135,6 +143,8 @@ export function formatStats(s: Stats): string {
     `Landing pages: ${s.landingPages.pages}, ${s.landingPages.visits} visits, ${s.landingPages.clicks} button presses, ${s.landingPages.signups} emails left.`,
     `Market watch: ${s.marketWatch.watching} ideas watched; ${s.marketWatch.reports30d} weekly reports in 30 days (${s.marketWatch.failed30d} failed).`,
     `Next steps: ${s.nextSteps.customerPlans} first-customers plans, ${s.nextSteps.calculators} ideas with cost/profit numbers.`,
+    `Investor grill: ${s.advanced.grillsStarted} started, ${s.advanced.grillsFinished} finished, by ${s.advanced.grillUsers} people. Pivot sets: ${s.advanced.pivotSets}.`,
+    `Pro waiting list: ${s.advanced.proInterest} accounts pressed "Get Pro" (nobody was charged).`,
     `AI cost this month: ${s.aiCostThisMonthUsd === null ? 'unknown (set the AI_PRICE_* variables)' : '$' + s.aiCostThisMonthUsd.toFixed(2)}`,
     '',
     'Weekly sign-up groups (week starting)   signed up   analysed   came back after 7 days',

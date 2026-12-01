@@ -6,7 +6,7 @@ import type { Config, Tier } from '../../config.ts';
 /**
  * Usage and cost-control foundations (PRD sections 5 and 6, provisional).
  * Enforced on the server only; the browser never sends limits or model names.
- *  - per-user monthly credits (1 credit = 1 new full analysis)
+ *  - per-user monthly credits (1 credit = 1 new full analysis, 1 investor grill or 1 set of pivot ideas)
  *  - one running analysis per user
  *  - global daily token limit (kill switch for platform spend)
  *  - every AI call recorded in usage_events
@@ -36,8 +36,13 @@ export class UsageService {
 
   creditsUsed(userId: string, now = new Date()): number {
     const w = monthWindow(now);
+    // analyses, investor grills and pivot sets share the same monthly credits
     const r = this.db
-      .prepare('SELECT COALESCE(SUM(credit_charged), 0) AS n FROM analyses WHERE user_id = ? AND created_at >= ? AND created_at < ?')
+      .prepare(
+        `SELECT (SELECT COALESCE(SUM(credit_charged), 0) FROM analyses WHERE user_id = ?1 AND created_at >= ?2 AND created_at < ?3)
+              + (SELECT COALESCE(SUM(credit_charged), 0) FROM grill_sessions WHERE user_id = ?1 AND created_at >= ?2 AND created_at < ?3)
+              + (SELECT COALESCE(SUM(credit_charged), 0) FROM pivot_sets WHERE user_id = ?1 AND created_at >= ?2 AND created_at < ?3) AS n`,
+      )
       .get(userId, w.start, w.end) as { n: number };
     return r.n;
   }
@@ -69,6 +74,12 @@ export class UsageService {
     if (this.tokensUsedToday(now) + estimatedTokens > this.cfg.limits.globalDailyTokenLimit) {
       throw new HttpError(503, 'ai_capacity_reached');
     }
+  }
+
+  /** Throws 429 when the user has no credit left this month. Call inside the transaction that inserts the charged row. */
+  assertCredit(userId: string, now = new Date()): void {
+    if (this.creditsUsed(userId, now) >= this.cfg.limits.freeAnalysesPerMonth) throw new HttpError(429, 'monthly_limit_reached');
+    this.assertGlobalBudget(0, now);
   }
 
   /** Give the credit back when the failure was ours (provider down, invalid output, shutdown). */

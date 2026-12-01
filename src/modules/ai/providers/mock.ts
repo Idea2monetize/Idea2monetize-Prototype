@@ -23,6 +23,12 @@ export function createMockProvider(opts: { delayMs?: number } = {}): AiProvider 
           ? 'ÖZET: Örnek haftalık özet (çevrimdışı mock sağlayıcı, gerçek bir arama yapılmadı).\n- Rakipler hakkında yer tutucu haber. [S1]\n- Pazar hakkında yer tutucu gelişme. [S2]'
           : 'SUMMARY: Sample weekly summary (offline mock provider, no real search was made).\n- Placeholder news about a competitor. [S1]\n- Placeholder change in the market. [S2]';
         extra = { sources: MOCK_SOURCES.map((s) => ({ ...s })), webSearches: 2 };
+      } else if (req.task === 'grill') {
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+        text = JSON.stringify(sampleGrill(req.user, req.language === 'tr' ? 'tr' : 'en'));
+      } else if (req.task === 'pivots') {
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+        text = JSON.stringify(samplePivots(req.language === 'tr' ? 'tr' : 'en'));
       } else if (req.task === 'customer-plan') {
         if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
         text = JSON.stringify(samplePlan(req.language === 'tr' ? 'tr' : 'en'));
@@ -118,5 +124,40 @@ function samplePlan(lang: 'en' | 'tr') {
     offer: { price: tr ? 'Örnek fiyat' : 'Sample price', why: p(1) },
     first_week: [1, 2, 3].map(p),
     warning_signs: [1, 2].map(p),
+  };
+}
+
+/** Grill step from the request: the opening, a turn, or the final scorecard. The rating follows the answer length so tests can tell them apart. */
+function sampleGrill(user: string, lang: 'en' | 'tr') {
+  const tr = lang === 'tr';
+  const n = /question (\d+) of/.exec(user)?.[1] ?? '1';
+  const m = /<founder_data>([\s\S]*?)<\/founder_data>/.exec(user);
+  let lastAnswer = '';
+  try {
+    const conv = (JSON.parse(m?.[1] ?? '{}') as { conversation?: { answer: string | null }[] }).conversation ?? [];
+    lastAnswer = conv.length ? conv[conv.length - 1].answer ?? '' : '';
+  } catch { /* keep empty */ }
+  const rating = lastAnswer.length > 120 ? 4 : lastAnswer.length > 30 ? 3 : 2;
+  const q = tr ? `Yer tutucu yatırımcı sorusu ${n} (mock sağlayıcı)?` : `Placeholder investor question ${n} (mock provider)?`;
+  const reaction = tr ? 'Yer tutucu tepki (mock sağlayıcı).' : 'Placeholder reaction (mock provider).';
+  if (user.startsWith('Start the round')) return { opening: tr ? 'Yer tutucu açılış (mock sağlayıcı).' : 'Placeholder opening (mock provider).', question: q };
+  if (user.startsWith('That was the last answer')) {
+    const p = (k: string) => (tr ? `Yer tutucu ${k} (mock sağlayıcı).` : `Placeholder ${k} (mock provider).`);
+    return { reaction, rating, verdict: p(tr ? 'karar' : 'verdict'), strong_points: [p(tr ? 'güçlü yön' : 'strong point')], weak_points: [p(tr ? 'zayıf yön 1' : 'weak point 1'), p(tr ? 'zayıf yön 2' : 'weak point 2')], practice_next: [p(tr ? 'hazırlık' : 'thing to prepare')] };
+  }
+  return { reaction, rating, question: q };
+}
+
+function samplePivots(lang: 'en' | 'tr') {
+  const tr = lang === 'tr';
+  const p = (k: string, n: number) => (tr ? `Yer tutucu ${k} ${n} (mock sağlayıcı).` : `Placeholder ${k} ${n} (mock provider).`);
+  const kinds = ['customer', 'smaller', 'revenue', 'channel'];
+  const scores = [[7, 6, 7, 7, 6, 6], [9, 5, 5, 6, 6, 4], [6, 6, 7, 6, 5, 7], [7, 5, 6, 6, 5, 6]];
+  return {
+    pivots: kinds.map((kind, i) => ({
+      kind, title: tr ? `Örnek pivot ${i + 1}` : `Sample pivot ${i + 1}`, idea: p(tr ? 'fikir' : 'idea', i + 1), what_changes: p(tr ? 'değişiklik' : 'change', i + 1),
+      why: p(tr ? 'neden' : 'reason', i + 1), biggest_risk: p('risk', i + 1),
+      scores: Object.fromEntries(['feasibility', 'originality', 'market_potential', 'customer_demand', 'competition', 'scalability'].map((d, k) => [d, scores[i][k]])),
+    })),
   };
 }

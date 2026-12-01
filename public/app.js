@@ -31,7 +31,12 @@ function t(key, vars = {}) {
 const fmtDate = (iso) => new Intl.DateTimeFormat(state.locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
 const fmtDay = (iso) => new Intl.DateTimeFormat(state.locale, { dateStyle: 'long' }).format(new Date(iso));
 
+/**
+ * Every navigation starts a new "page epoch". A page read (GET) that comes back after the user has moved
+ * to another page is dropped, so a slow page cannot draw over the page that replaced it.
+ */
 async function api(method, path, body) {
+  const epoch = state.epoch;
   let res;
   try {
     res = await fetch('/api/v1' + path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -39,6 +44,7 @@ async function api(method, path, body) {
     throw { code: 'network', status: 0 };
   }
   const text = await res.text();
+  if (method === 'GET' && epoch !== state.epoch) throw { code: 'stale', status: -1, stale: true };
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) throw { code: data?.error?.code || 'generic', status: res.status };
   return data;
@@ -72,6 +78,7 @@ function shell(content, active) {
   root.replaceChildren();
   if (!state.user) {
     root.append(h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' }, brand(), h('span', { class: 'spacer' }), langSelect(),
+      active !== 'pricing' ? h('a', { class: 'topbar-link', href: '#/pricing' }, t('nav.pricing')) : null,
       active !== 'login' ? h('a', { class: 'topbar-link', href: '#/login' }, t('auth.login')) : null,
       active !== 'register' ? h('a', { class: 'btn primary small', href: '#/register' }, t('home.cta.start')) : null)),
       h('main', { class: 'full' }, content));
@@ -289,7 +296,9 @@ async function dashboardView() {
   try { flash = sessionStorage.getItem('nexora.flash'); sessionStorage.removeItem('nexora.flash'); } catch { /* storage unavailable */ }
   const head = h('div', { class: 'page-head' },
     h('div', null, h('h1', null, t('dash.title')), h('p', { class: 'muted' }, t('dash.subtitle'))),
-    list.length ? h('a', { class: 'btn primary', href: '#/ideas/new' }, '+ ' + t('nav.newIdea')) : null);
+    list.length ? h('div', { class: 'actions' },
+      list.filter((i) => i.latest).length >= 2 ? h('a', { class: 'btn', href: '#/battle' }, t('bt.open')) : null,
+      h('a', { class: 'btn primary', href: '#/ideas/new' }, '+ ' + t('nav.newIdea'))) : null);
 
   if (!list.length) {
     const example = (n) => h('button', { type: 'button', class: 'chip', onclick: () => { setDraft(t(`new.ex${n}.text`)); location.hash = '#/ideas/new'; } }, t(`new.ex${n}.label`));
@@ -314,7 +323,7 @@ async function dashboardView() {
   const tile = (label, value, sub, extra) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value num' }, value), extra || null, sub ? h('div', { class: 'tile-sub' }, sub) : null);
   const tiles = h('div', { class: 'tiles' },
     tile(t('dash.tile.ideas'), String(list.length), t('dash.tile.analysed', { n: list.filter((i) => i.latest).length })),
-    tile(t('dash.tile.left'), `${u.creditsRemaining}/${u.creditsLimit}`, t('usage.resets', { date: fmtDay(u.resetsAt) }), bar(u.creditsLimit ? (u.creditsRemaining / u.creditsLimit) * 100 : 0)),
+    tile(t('dash.tile.left'), `${u.creditsRemaining}/${u.creditsLimit}`, h('span', null, t('usage.resets', { date: fmtDay(u.resetsAt) }), ' · ', h('a', { href: '#/pricing' }, t('pro.getMore'))), bar(u.creditsLimit ? (u.creditsRemaining / u.creditsLimit) * 100 : 0)),
     tile(t('dash.tile.tests'), total ? `${done}/${total}` : '–', total ? t('dash.tile.testsSub') : t('dash.tile.testsNone')),
     tile(t('dash.tile.watch'), watched ? t('dash.tile.on') : t('dash.tile.off'), watched ? watched.title : t('dash.tile.watchNone')));
   shell(h('div', { class: 'stack' }, flash ? alertBox('info', t(flash)) : null, head, tiles,
@@ -501,14 +510,15 @@ async function workspaceView(id) {
         h('div', { class: 'card' }, h('h2', null, t('ws.runAgain')), err,
           h('p', { class: 'muted' }, t('ws.runAgainText')),
           h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
-          h('p', { class: 'muted' }, usage.creditsRemaining > 0 ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits')), runBtn),
+          h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn),
         h('details', { class: 'card details-card' }, h('summary', null, h('h2', null, t('ws.details'))), details)))
     : h('div', { class: 'grid cols-2' },
       h('div', { class: 'card' }, h('h2', null, t('ws.details')), details),
       h('div', { class: 'card run-first' }, h('h2', null, t('ws.run')), err,
         h('p', { class: 'muted' }, t('ws.runFirstText')),
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
-        h('p', { class: 'muted' }, usage.creditsRemaining > 0 ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits')), runBtn)),
+        h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn)),
+    stressCard(id, idea, L, usage),
     validationCard(id, analyses.some((a) => a.status === 'completed'), idea),
     nextStepsCard(id, analyses.some((a) => a.status === 'completed')),
     watchCard(id),
@@ -1304,7 +1314,7 @@ function homeView() {
       h('div', { class: 'final' }, h('h2', null, t('home.final.title')), h('p', null, t('home.final.text')), ctas()))),
 
     h('footer', { class: 'home-foot' }, h('div', { class: 'wrap' },
-      h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', null, t('home.foot.note'))))), 'home');
+      h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', { class: 'foot-links' }, h('a', { href: '#/pricing' }, t('nav.pricing')), h('span', null, t('home.foot.note')))))), 'home');
   revealOnScroll(document.querySelectorAll('.home .feature, .home .how-step, .home .sec-head, .home .final, .home .faq-list, .home .stat'));
 }
 
@@ -1412,9 +1422,367 @@ function heroDemo() {
   return card;
 }
 
+// ---------- credits (analyses, investor grills and pivot sets share them) ----------
+const creditLine = (remaining) => remaining > 0
+  ? h('span', null, t('ws.creditNote', { remaining }))
+  : h('span', null, t('ws.noCredits'), ' ', h('a', { href: '#/pricing' }, t('pro.getMore')));
+
+// ---------- stress-test card on the idea page: investor grill + pivot explorer ----------
+function stressCard(ideaId, idea, latest, usage) {
+  const root = h('div', { class: 'card stress', id: 'stress' });
+  const err = h('div');
+  const grillBox = h('div', { class: 'st-box' });
+  const pivotBox = h('div', { class: 'st-box' });
+  const tree = h('div');
+  let pollTimer = null;
+  let creditsLeft = usage.creditsRemaining;
+  let lastGrill = null;
+  const noCredit = () => creditsLeft <= 0;
+  const creditNote = (key) => h('p', { class: 'st-note' }, t(key), noCredit() ? [' · ', h('a', { href: '#/pricing' }, t('pro.getMore'))] : null);
+
+  const drawGrill = (g) => {
+    lastGrill = g;
+    const s = g.session;
+    const startBtn = (label, cls = 'primary') => {
+      const b = h('button', { class: cls, disabled: noCredit(), onclick: async () => {
+        err.replaceChildren(); b.disabled = true; b.textContent = t('gr.starting');
+        try { const r = await api('POST', `/ideas/${ideaId}/grill`, { language: state.locale }); location.hash = '#/grill/' + r.session.id; }
+        catch (ex) { err.append(alertBox('error', errText(ex))); b.disabled = false; b.textContent = label; }
+      } }, label);
+      return b;
+    };
+    const head = h('div', { class: 'st-head' }, h('span', { class: 'st-icon grill', 'aria-hidden': 'true' }, '?!'), h('div', null, h('h3', null, t('gr.title')), h('p', { class: 'muted' }, t('gr.intro'))));
+    let body;
+    if (!s || s.status === 'failed') body = [h('div', { class: 'st-actions' }, startBtn(t('gr.start'))), creditNote('gr.cost')];
+    else if (s.status === 'active') {
+      const done = s.turns.filter((x) => x.answer).length;
+      body = [h('p', { class: 'st-state' }, t('gr.inProgress', { n: done + 1, total: s.total })),
+        h('div', { class: 'st-actions' }, h('a', { class: 'btn primary', href: '#/grill/' + s.id }, t('gr.continue')), startBtn(t('gr.restart'), 'ghost'))];
+    } else {
+      body = [h('div', { class: 'st-score' }, h('span', { class: 'big num' }, (g.best ?? 0).toFixed(1)), h('span', { class: 'of' }, t('gr.bestOf', { n: g.finished }))),
+        s.result ? h('p', { class: 'st-verdict' }, s.result.verdict) : null,
+        h('div', { class: 'st-actions' }, s.status === 'finished' ? h('a', { class: 'btn', href: '#/grill/' + s.id }, t('gr.seeScorecard')) : null, startBtn(t('gr.again'))),
+        creditNote('gr.cost')];
+    }
+    grillBox.replaceChildren(head, ...body);
+  };
+
+  const drawPivots = (set) => {
+    clearTimeout(pollTimer);
+    const head = h('div', { class: 'st-head' }, h('span', { class: 'st-icon pivot', 'aria-hidden': 'true' }, '↗'), h('div', null, h('h3', null, t('pv.title')), h('p', { class: 'muted' }, t('pv.intro'))));
+    const go = (label, cls = 'primary') => {
+      const b = h('button', { class: cls, disabled: noCredit() || !latest, onclick: async () => {
+        err.replaceChildren(); b.disabled = true;
+        try {
+          const set = (await api('POST', `/ideas/${ideaId}/pivots`)).set;
+          creditsLeft -= 1;
+          drawPivots(set);
+          if (lastGrill) drawGrill(lastGrill);
+        } catch (ex) { err.append(alertBox('error', errText(ex))); b.disabled = false; }
+      } }, label);
+      return b;
+    };
+    let body;
+    if (!latest) body = [h('p', { class: 'st-note' }, t('pv.needAnalysis'))];
+    else if (!set) body = [h('div', { class: 'st-actions' }, go(t('pv.start'))), creditNote('pv.cost')];
+    else if (set.status === 'running') {
+      body = [h('div', { class: 'st-running', role: 'status' }, h('span', { class: 'spinner small' }), t('pv.running'))];
+      pollTimer = setTimeout(async () => { if (!root.isConnected) return; try { drawPivots((await api('GET', `/ideas/${ideaId}/pivots`)).set); } catch { /* try again on next view */ } }, 1500);
+    } else if (set.status === 'failed') body = [alertBox('error', t('pv.failed')), h('div', { class: 'st-actions' }, go(t('pv.retry')))];
+    else body = [h('p', { class: 'st-state' }, t('pv.found', { n: set.pivots.length })),
+      h('div', { class: 'st-actions' }, h('button', { class: 'btn', onclick: () => tree.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, t('pv.see')), go(t('pv.again'), 'ghost')),
+      creditNote('pv.cost')];
+    pivotBox.replaceChildren(head, ...body);
+    tree.replaceChildren(set && set.status === 'completed' ? pivotTree(set, idea, latest) : '');
+  };
+
+  root.append(
+    h('div', { class: 'val-head' }, h('div', null, h('span', { class: 'eyebrow' }, t('st.eyebrow')), h('h2', null, t('st.title')), h('p', { class: 'muted' }, t('st.intro')))),
+    err, h('div', { class: 'st-grid' }, grillBox, pivotBox), tree);
+  Promise.all([api('GET', `/ideas/${ideaId}/grill`), api('GET', `/ideas/${ideaId}/pivots`)])
+    .then(([g, p]) => { drawGrill(g); drawPivots(p.set); })
+    .catch((ex) => err.append(alertBox('error', errText(ex))));
+  grillBox.append(loading());
+  return root;
+}
+
+/** The original idea on the left, its pivots branching out to the right (stacked on phones). */
+function pivotTree(set, idea, latest) {
+  const orig = Object.fromEntries((latest?.scores || []).map((x) => [x.dimension, x.score]));
+  const deltaBadge = (d) => d === 0 ? null : h('span', { class: 'delta ' + (d > 0 ? 'up' : 'down') }, (d > 0 ? '+' : '−') + Math.abs(d).toFixed(1).replace(/\.0$/, ''));
+  const card = (p) => {
+    const err = h('div');
+    const make = h('button', { class: 'primary small-btn', onclick: async () => {
+      make.disabled = true; err.replaceChildren();
+      try { const r = await api('POST', '/ideas', { title: p.title, description: p.idea }); location.hash = '#/ideas/' + r.idea.id; }
+      catch (ex) { err.append(alertBox('error', errText(ex))); make.disabled = false; }
+    } }, t('pv.make'));
+    return h('article', { class: 'pv-card' },
+      h('div', { class: 'pv-top' }, h('span', { class: 'badge kind-' + p.kind }, t('pv.kind.' + p.kind)),
+        h('span', { class: 'pv-avg' }, h('strong', { class: 'num' }, p.average.toFixed(1)), h('small', null, '/10'), latest ? deltaBadge(Math.round((p.average - latest.average) * 10) / 10) : null)),
+      h('h4', null, p.title),
+      h('p', { class: 'pv-idea' }, p.idea),
+      h('div', { class: 'score-mini pv-scores' }, p.scores.map((x) => h('div', { class: 'sm-row' },
+        h('span', { class: 'sm-name' }, t('dim.' + x.dimension)), bar(x.score * 10), h('span', { class: 'sm-num num' }, String(x.score)),
+        orig[x.dimension] !== undefined && orig[x.dimension] !== x.score ? h('span', { class: 'pv-d ' + (x.score > orig[x.dimension] ? 'up' : 'down'), title: t('an.was', { score: orig[x.dimension] }) }, x.score > orig[x.dimension] ? '▲' : '▼') : h('span')))),
+      h('dl', { class: 'pv-facts' },
+        h('dt', null, t('pv.changes')), h('dd', null, p.whatChanges),
+        h('dt', null, t('pv.why')), h('dd', null, p.why),
+        h('dt', null, t('pv.risk')), h('dd', null, p.biggestRisk)),
+      err, make);
+  };
+  return h('section', { class: 'pv-tree', 'aria-label': t('pv.treeLabel') },
+    set.sample ? alertBox('warn', t('pv.sample')) : null,
+    h('div', { class: 'pv-layout' },
+      h('div', { class: 'pv-root' },
+        h('span', { class: 'r-label' }, t('pv.original')),
+        h('strong', null, idea.title),
+        latest ? h('div', { class: 'pv-avg' }, h('strong', { class: 'num' }, latest.average.toFixed(1)), h('small', null, '/10')) : null,
+        latest ? h('span', { class: 'badge ' + GRADE_KIND[latest.grade] }, t('grade.' + latest.grade)) : null),
+      h('div', { class: 'pv-branches' }, set.pivots.map(card))),
+    h('p', { class: 'muted pv-foot' }, t('pv.estimate')));
+}
+
+// ---------- investor grill: the conversation page ----------
+const RATING_KIND = { 1: 'bad', 2: 'warn', 3: 'neutral', 4: 'ok', 5: 'ok' };
+async function grillView(id) {
+  shell(loading(), 'dash');
+  let s = (await api('GET', '/grill/' + id)).session;
+  const { idea } = await api('GET', '/ideas/' + s.ideaId);
+  const thread = h('div', { class: 'gr-thread', 'aria-live': 'polite' });
+  const pips = h('ol', { class: 'gr-pips', 'aria-label': t('gr.progress') });
+  const bottom = h('div');
+  const err = h('div');
+  const investor = (...kids) => h('div', { class: 'gr-msg them' }, h('span', { class: 'gr-avatar', 'aria-hidden': 'true' }, '?!'), h('div', { class: 'gr-bubble' }, h('span', { class: 'gr-who' }, t('gr.investor')), ...kids));
+  const you = (text) => h('div', { class: 'gr-msg me' }, h('div', { class: 'gr-bubble' }, h('span', { class: 'gr-who' }, t('gr.you')), h('p', null, text)));
+  const ratingDots = (n) => h('span', { class: 'gr-rating ' + RATING_KIND[n], 'aria-label': t('gr.ratingAria', { n, label: t('gr.rating.' + n) }) },
+    [1, 2, 3, 4, 5].map((k) => h('span', { class: 'dot' + (k <= n ? ' on' : '') })), h('span', { class: 'gr-rating-label' }, t('gr.rating.' + n)));
+
+  const scorecard = (r) => {
+    const ring = svgEl('svg', { viewBox: '0 0 120 120', class: 'gr-ring', 'aria-hidden': 'true' });
+    const C = 2 * Math.PI * 52;
+    ring.append(svgEl('circle', { cx: 60, cy: 60, r: 52, class: 'track' }), svgEl('circle', { cx: 60, cy: 60, r: 52, class: 'fill', 'stroke-dasharray': `${(r.score / 10) * C} ${C}` }));
+    const col = (cls, title, items) => h('div', { class: 'gr-col ' + cls }, h('h3', null, title), h('ul', null, items.map((x) => h('li', null, x))));
+    const again = h('button', { class: 'primary', onclick: async () => {
+      again.disabled = true; err.replaceChildren();
+      try { const n = await api('POST', `/ideas/${s.ideaId}/grill`, { language: state.locale }); location.hash = '#/grill/' + n.session.id; }
+      catch (ex) { err.append(alertBox('error', errText(ex))); again.disabled = false; }
+    } }, t('gr.again'));
+    return h('section', { class: 'card gr-card', 'aria-label': t('gr.scorecard') },
+      h('div', { class: 'gr-card-top' },
+        h('div', { class: 'gr-ring-wrap' }, ring, h('div', { class: 'gr-ring-text' }, h('strong', { class: 'num' }, r.score.toFixed(1)), h('span', null, '/10'))),
+        h('div', null, h('span', { class: 'eyebrow' }, t('gr.readiness')), h('p', { class: 'gr-verdict' }, r.verdict), h('p', { class: 'muted' }, t('gr.scoreHow')))),
+      h('div', { class: 'gr-cols' }, col('good', t('gr.strong'), r.strongPoints), col('bad', t('gr.weak'), r.weakPoints), col('next', t('gr.prepare'), r.practiceNext)),
+      err, h('div', { class: 'row' }, again, h('a', { class: 'btn', href: '#/ideas/' + s.ideaId }, t('ws.backToIdea')), h('span', { class: 'muted' }, t('gr.cost'))));
+  };
+
+  const draw = (pending) => {
+    const msgs = [investor(h('p', null, s.opening))];
+    s.turns.forEach((tn, i) => {
+      msgs.push(investor(h('span', { class: 'gr-qn' }, t('gr.questionN', { n: i + 1, total: s.total })), h('p', { class: 'gr-q' }, tn.question)));
+      if (tn.answer) msgs.push(you(tn.answer));
+      if (tn.reaction) msgs.push(investor(h('p', null, tn.reaction), ratingDots(tn.rating)));
+    });
+    if (pending) msgs.push(you(pending), h('div', { class: 'gr-msg them' }, h('span', { class: 'gr-avatar', 'aria-hidden': 'true' }, '?!'), h('div', { class: 'gr-bubble typing', role: 'status' }, h('span', { class: 'sr-only' }, t('gr.thinking')), h('span', { class: 'td' }), h('span', { class: 'td' }), h('span', { class: 'td' }))));
+    thread.replaceChildren(...msgs);
+    const answered = s.turns.filter((x) => x.answer).length;
+    pips.replaceChildren(...Array.from({ length: s.total }, (_, i) => h('li', { class: i < answered ? 'done' : i === answered && s.status === 'active' ? 'now' : '' }, h('span', { class: 'sr-only' }, t('gr.questionN', { n: i + 1, total: s.total })))));
+    if (pending) bottom.replaceChildren();
+    else if (s.status === 'finished') bottom.replaceChildren(scorecard(s.result));
+    else if (s.status === 'active') bottom.replaceChildren(composer());
+    else if (s.status !== 'active') bottom.replaceChildren(alertBox('info', t('gr.closed')));
+  };
+
+  const composer = () => {
+    const box = h('textarea', { id: 'answer', class: 'gr-input', maxlength: MAX_GRILL_ANSWER, placeholder: t('gr.placeholder'), 'aria-label': t('gr.yourAnswer') });
+    const count = h('span', { class: 'gr-count num' }, `0/${MAX_GRILL_ANSWER}`);
+    const send = h('button', { class: 'primary', type: 'submit' }, t('gr.send'));
+    box.addEventListener('input', () => { count.textContent = `${box.value.length}/${MAX_GRILL_ANSWER}`; });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); } });
+    const form = h('form', { class: 'gr-composer', onsubmit: async (e) => {
+      e.preventDefault();
+      const text = box.value.trim();
+      if (!text) { box.focus(); return; }
+      err.replaceChildren();
+      draw(text);
+      thread.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      try { s = (await api('POST', `/grill/${s.id}/answers`, { answer: text })).session; draw(); }
+      catch (ex) {
+        draw(); err.append(alertBox('error', errText(ex)));
+        const again = bottom.querySelector('textarea'); if (again) { again.value = text; again.dispatchEvent(new Event('input')); }
+      }
+      (s.status === 'finished' ? bottom : thread.lastElementChild)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      bottom.querySelector('textarea')?.focus();
+    } }, box, h('div', { class: 'gr-composer-foot' }, h('span', { class: 'muted' }, t('gr.tip')), count, send));
+    return form;
+  };
+
+  shell(h('div', { class: 'grill-page' },
+    h('p', null, h('a', { href: '#/ideas/' + s.ideaId }, '← ' + t('ws.backToIdea'))),
+    h('div', { class: 'gr-head' }, h('div', null, h('span', { class: 'eyebrow' }, t('gr.title')), h('h1', null, idea.title)), pips),
+    s.sample ? alertBox('warn', t('gr.sample')) : null,
+    h('div', { class: 'card gr-chat' }, thread, err, bottom)), 'dash');
+  draw();
+  if (s.status === 'active') bottom.querySelector('textarea')?.focus({ preventScroll: true });
+}
+const MAX_GRILL_ANSWER = 1500;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs) { const el = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v)); return el; }
+
+// ---------- idea battle ----------
+const LETTERS = ['A', 'B', 'C'];
+/** Which idea to test first, from the scores only: highest average, then customer demand, then fewer high risks. */
+function battleWinner(cs) {
+  const ranked = [...cs].sort((a, b) => b.avg - a.avg || b.dims.customer_demand - a.dims.customer_demand || a.high - b.high);
+  const [w, r] = ranked;
+  const reasons = [];
+  if (w.avg > r.avg) reasons.push(t('bt.why.avg', { a: w.avg.toFixed(1), b: r.avg.toFixed(1) }));
+  const leads = DEMO_DIMS.map((d) => ({ d, lead: w.dims[d] - Math.max(...cs.filter((c) => c !== w).map((c) => c.dims[d])) })).filter((x) => x.lead >= 1).sort((a, b) => b.lead - a.lead).slice(0, 2);
+  for (const x of leads) reasons.push(t('bt.why.dim', { dim: t('dim.' + x.d).toLowerCase(), a: w.dims[x.d], b: w.dims[x.d] - x.lead }));
+  if (w.high < Math.min(...cs.filter((c) => c !== w).map((c) => c.high))) reasons.push(t('bt.why.risks', { a: w.high, b: Math.min(...cs.filter((c) => c !== w).map((c) => c.high)) }));
+  return { winner: w, reasons, tie: w.avg === r.avg };
+}
+
+async function battleView() {
+  shell(loading(), 'dash');
+  const { ideas } = await api('GET', '/ideas');
+  const analysed = ideas.filter((i) => i.latest);
+  const head = h('div', { class: 'page-head' }, h('div', null, h('span', { class: 'eyebrow' }, t('bt.eyebrow')), h('h1', null, t('bt.title')), h('p', { class: 'muted' }, t('bt.subtitle'))));
+  if (analysed.length < 2) {
+    shell(h('div', { class: 'stack' }, head, h('div', { class: 'card empty' }, h('h2', null, t('bt.needTwo')), h('p', { class: 'muted' }, t('bt.needTwoText', { n: analysed.length })),
+      h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')))), 'dash');
+    return;
+  }
+  // colour follows the idea: each picked idea keeps its slot until it is removed
+  const slots = [analysed[0]?.id ?? null, analysed[1]?.id ?? null, analysed[2]?.id ?? null];
+  const results = new Map();
+  const picker = h('div', { class: 'bt-picker', role: 'group', 'aria-label': t('bt.pick') });
+  const body = h('div', { class: 'stack' });
+  const err = h('div');
+
+  const draw = async () => {
+    const chosen = slots.map((id, k) => (id ? { k, idea: analysed.find((i) => i.id === id) } : null)).filter(Boolean);
+    picker.replaceChildren(h('span', { class: 'r-label' }, t('bt.pick')), ...analysed.map((i) => {
+      const k = slots.indexOf(i.id);
+      const on = k >= 0;
+      return h('button', { type: 'button', class: 'chip bt-chip' + (on ? ' on s' + (k + 1) : ''), 'aria-pressed': on ? 'true' : 'false',
+        disabled: !on && chosen.length >= 3 ? true : null,
+        onclick: () => {
+          if (on) { if (chosen.length <= 2) return; slots[k] = null; } else { const free = slots.indexOf(null); if (free < 0) return; slots[free] = i.id; }
+          void draw();
+        } }, on ? h('span', { class: 'bt-letter s' + (k + 1) }, LETTERS[k]) : null, i.title);
+    }));
+    try {
+      await Promise.all(chosen.map(async (c) => { if (!results.has(c.idea.latest.analysisId)) results.set(c.idea.latest.analysisId, (await api('GET', '/analyses/' + c.idea.latest.analysisId)).analysis); }));
+    } catch (ex) { err.replaceChildren(alertBox('error', errText(ex))); return; }
+    const cs = chosen.map(({ k, idea }) => {
+      const a = results.get(idea.latest.analysisId);
+      const r = a.result;
+      return { k, idea, a, r, letter: LETTERS[k], dims: Object.fromEntries(r.scores.map((x) => [x.dimension, x.score])), avg: idea.latest.average,
+        high: r.risks.filter((x) => x.level === 'high').length, sample: a.provider === 'mock' };
+    });
+    const { winner, reasons, tie } = battleWinner(cs);
+    body.replaceChildren(
+      cs.some((c) => c.sample) ? alertBox('warn', t('bt.sample')) : null,
+      h('div', { class: 'bt-contenders c' + cs.length }, cs.map((c) => h('a', { class: 'bt-contender s' + (c.k + 1) + (c === winner && !tie ? ' win' : ''), href: '#/analyses/' + c.a.id },
+        c === winner && !tie ? h('span', { class: 'bt-crown' }, t('bt.first')) : null,
+        h('span', { class: 'bt-letter big s' + (c.k + 1) }, c.letter),
+        h('strong', { class: 'bt-name' }, c.idea.title),
+        h('span', { class: 'badge ' + GRADE_KIND[c.r.assessment.grade] }, t('grade.' + c.r.assessment.grade)),
+        h('span', { class: 'bt-avg' }, h('strong', { class: 'num' }, c.avg.toFixed(1)), h('small', null, t('dash.avgOf')))))),
+      h('div', { class: 'card bt-verdict' },
+        h('h2', null, tie ? t('bt.tieTitle') : t('bt.winTitle', { letter: winner.letter, title: winner.idea.title })),
+        reasons.length ? h('ul', { class: 'bt-reasons' }, reasons.map((x) => h('li', null, x))) : null,
+        h('p', { class: 'muted' }, t('bt.caveat'))),
+      h('section', { class: 'card' }, h('div', { class: 'r-sec-head' }, h('h2', null, t('bt.scoresTitle')), h('p', { class: 'muted' }, t('bt.scoresSub'))), dotStrip(cs), scoreTable(cs)),
+      h('section', { class: 'card' }, h('div', { class: 'r-sec-head' }, h('h2', null, t('bt.risksTitle'))),
+        h('div', { class: 'bt-cols c' + cs.length }, cs.map((c) => h('div', { class: 'bt-col' },
+          h('h3', null, h('span', { class: 'bt-letter s' + (c.k + 1) }, c.letter), ' ', c.idea.title),
+          [...c.r.risks].sort((a, b) => ['high', 'medium', 'low'].indexOf(a.level) - ['high', 'medium', 'low'].indexOf(b.level)).slice(0, 3).map((x) =>
+            h('div', { class: 'risk-card lvl-' + x.level }, h('div', { class: 'row between' }, h('strong', null, t('risk.cat.' + x.category)), h('span', { class: 'badge ' + (x.level === 'high' ? 'bad' : x.level === 'medium' ? 'warn' : 'ok') }, t('risk.level.' + x.level))), h('p', null, x.description))),
+          h('p', { class: 'muted bt-tests' }, c.idea.checksTotal ? t('dash.validation', { done: c.idea.checksDone, total: c.idea.checksTotal }) : t('dash.tile.testsNone')))))),
+    );
+  };
+
+  shell(h('div', { class: 'stack' }, head, picker, err, body), 'dash');
+  await draw();
+}
+
+/** One row per dimension; each idea is a lettered dot on a 1-10 track. Hover or focus a dot for its value. */
+function dotStrip(cs) {
+  const tip = h('div', { class: 'chart-tip', role: 'tooltip', hidden: true });
+  const legend = h('ul', { class: 'bt-legend' }, cs.map((c) => h('li', null, h('span', { class: 'bt-letter s' + (c.k + 1) }, c.letter), c.idea.title)));
+  const rows = DEMO_DIMS.map((d) => {
+    const track = h('div', { class: 'ds-track' }, Array.from({ length: 10 }, (_, i) => h('span', { class: 'ds-tick' + (i === 4 ? ' mid' : '') })));
+    const groups = {};
+    cs.forEach((c) => { (groups[c.dims[d]] ||= []).push(c); });
+    for (const [score, list] of Object.entries(groups)) list.forEach((c, j) => {
+      const dot = h('span', { class: 'ds-dot s' + (c.k + 1), tabindex: '0', 'aria-label': `${c.letter} · ${c.idea.title} · ${t('dim.' + d)}: ${score}/10` }, c.letter);
+      // equal scores sit side by side around the value, so every dot can be seen and hovered
+      dot.style.left = `calc(${((Number(score) - 1) / 9) * 100}% - 11px + ${(j - (list.length - 1) / 2) * 24}px)`;
+      const show = () => { tip.hidden = false; tip.replaceChildren(h('strong', null, `${c.letter} · ${c.idea.title}`), h('span', null, `${t('dim.' + d)}: ${score}/10`)); const r = dot.getBoundingClientRect(); const p = tip.parentElement.getBoundingClientRect(); tip.style.left = `${r.left - p.left + r.width / 2}px`; tip.style.top = `${r.top - p.top - 8}px`; };
+      dot.addEventListener('mouseenter', show); dot.addEventListener('focus', show);
+      dot.addEventListener('mouseleave', () => { tip.hidden = true; }); dot.addEventListener('blur', () => { tip.hidden = true; });
+      track.append(dot);
+    });
+    return h('div', { class: 'ds-row' }, h('span', { class: 'ds-name' }, t('dim.' + d)), track);
+  });
+  return h('div', { class: 'dot-strip' }, legend, h('div', { class: 'ds-plot' }, rows, h('div', { class: 'ds-axis', 'aria-hidden': 'true' }, h('span'), h('div', null, h('span', null, '1'), h('span', null, '5'), h('span', null, '10')))), tip);
+}
+
+function scoreTable(cs) {
+  const best = (d) => Math.max(...cs.map((c) => c.dims[d]));
+  return h('details', { class: 'bt-table' }, h('summary', null, t('bt.table')),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'history' },
+      h('thead', null, h('tr', null, h('th', null, ''), cs.map((c) => h('th', null, `${c.letter} · ${c.idea.title}`)))),
+      h('tbody', null, DEMO_DIMS.map((d) => h('tr', null, h('th', { scope: 'row' }, t('dim.' + d)), cs.map((c) => h('td', { class: c.dims[d] === best(d) ? 'best num' : 'num' }, String(c.dims[d]))))),
+        h('tr', { class: 'avg-row' }, h('th', { scope: 'row' }, t('bt.average')), cs.map((c) => h('td', { class: 'num' }, c.avg.toFixed(1))))))));
+}
+
+// ---------- pricing (no payments yet: "Get Pro" joins a waiting list) ----------
+/** Planned Pro price shown on the pricing page. Change it here once the AI cost per user is measured. */
+const PRO_PRICE = { en: '$6', tr: '₺199' };
+async function pricingView() {
+  let status = null;
+  if (state.user) { try { status = await api('GET', '/pro-interest'); } catch { status = null; } }
+  const limit = state.usage?.creditsLimit ?? 3;
+  const feat = (k, params) => h('li', null, h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'), t(k, params));
+  const proAction = h('div', { class: 'pr-action' });
+  const drawAction = () => {
+    const err = h('div');
+    if (!state.user) { proAction.replaceChildren(h('a', { class: 'btn primary block', href: '#/register' }, t('pro.joinSignup')), h('p', { class: 'pr-small' }, t('pro.noCharge'))); return; }
+    if (status?.interested) {
+      proAction.replaceChildren(h('div', { class: 'pr-done', role: 'status' }, h('strong', null, '✓ ' + t('pro.onList')), h('p', null, t('pro.onListText'))),
+        h('button', { class: 'ghost', onclick: async () => { try { status = await api('DELETE', '/pro-interest'); drawAction(); } catch (ex) { err.replaceChildren(alertBox('error', errText(ex))); } } }, t('pro.leave')), err);
+      return;
+    }
+    const b = h('button', { class: 'primary block', onclick: async () => { b.disabled = true; try { status = await api('POST', '/pro-interest', { source: 'pricing' }); drawAction(); } catch (ex) { err.replaceChildren(alertBox('error', errText(ex))); b.disabled = false; } } }, t('pro.join'));
+    proAction.replaceChildren(b, h('p', { class: 'pr-small' }, t('pro.noCharge')), err);
+  };
+  drawAction();
+  const page = h('div', { class: 'pricing' + (state.user ? '' : ' wrap pr-public') },
+    h('div', { class: 'pr-head' }, h('span', { class: 'eyebrow' }, t('pro.eyebrow')), h('h1', null, t('pro.title')), h('p', { class: 'muted' }, t('pro.subtitle'))),
+    h('div', { class: 'pr-cards' },
+      h('div', { class: 'pr-card' },
+        h('h2', null, t('pro.free')), h('div', { class: 'pr-price' }, h('strong', null, t('pro.freePrice')), h('span', null, t('pro.forever'))),
+        h('p', { class: 'muted' }, t('pro.freeText')),
+        h('ul', { class: 'pr-feats' }, feat('pro.f.credits', { n: limit }), feat('pro.f.report'), feat('pro.f.testing'), feat('pro.f.next'), feat('pro.f.battle'), feat('pro.f.watch1')),
+        state.user ? h('a', { class: 'btn block', href: '#/' }, t('pro.current')) : h('a', { class: 'btn block', href: '#/register' }, t('home.cta.start'))),
+      h('div', { class: 'pr-card pro' },
+        h('div', { class: 'row between' }, h('h2', null, t('pro.pro')), h('span', { class: 'badge soon' }, t('pro.soon'))),
+        h('div', { class: 'pr-price' }, h('strong', null, PRO_PRICE[state.locale] || PRO_PRICE.en), h('span', null, t('pro.perMonth'))),
+        h('p', { class: 'muted' }, t('pro.proText')),
+        h('ul', { class: 'pr-feats' }, feat('pro.f.everything'), feat('pro.f.moreCredits', { n: 30 }), feat('pro.f.grills'), feat('pro.f.watch5'), feat('pro.f.pdf')),
+        proAction)),
+    h('div', { class: 'pr-faq faq-list' },
+      [1, 2, 3].map((n) => h('details', null, h('summary', null, t(`pro.q${n}`)), h('p', null, t(`pro.a${n}`))))));
+  shell(page, state.user ? 'pricing' : 'pricing');
+}
+
 // ---------- router ----------
 async function render() {
   clearTimeout(state.pollTimer);
+  state.epoch = (state.epoch || 0) + 1;
   const hash = location.hash || '#/';
   try {
     const report = /^#\/r\/([\w-]+)$/.exec(hash);
@@ -1423,6 +1791,7 @@ async function render() {
     if (survey) return await publicSurveyView(survey[1]);
     const landing = /^#\/l\/([\w-]+)$/.exec(hash);
     if (landing) return await publicLandingView(landing[1]);
+    if (hash === '#/pricing') return await pricingView();
     const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);
     if (reset) return resetView(decodeURIComponent(reset[1]));
     if (!state.user) {
@@ -1441,8 +1810,11 @@ async function render() {
     if ((m = /^#\/ideas\/([\w-]+)\/edit$/.exec(hash))) return await ideaFormView(m[1]);
     if ((m = /^#\/ideas\/([\w-]+)$/.exec(hash))) return await workspaceView(m[1]);
     if ((m = /^#\/analyses\/([\w-]+)$/.exec(hash))) return await analysisView(m[1]);
+    if ((m = /^#\/grill\/([\w-]+)$/.exec(hash))) return await grillView(m[1]);
+    if (hash === '#/battle') return await battleView();
     location.hash = '#/';
   } catch (e) {
+    if (e.stale) return; // the user already moved to another page
     if (e.status === 401) { state.user = null; location.hash = '#/login'; return authView('login'); }
     if (e.status === 404) { location.hash = '#/'; return; }
     shell(alertBox('error', errText(e)));

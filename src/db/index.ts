@@ -207,6 +207,51 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  // 6 (2026-12-01, approved by the founder): investor grill, pivot explorer, "Get Pro" waiting list.
+  // New tables only. A grill session or a pivot set uses one monthly credit (founder decision), counted with analyses.
+  `
+  CREATE TABLE grill_sessions (
+    id TEXT PRIMARY KEY,
+    idea_id TEXT NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    analysis_id TEXT REFERENCES analyses(id) ON DELETE SET NULL, -- the analysis the questions were based on, if any
+    language TEXT NOT NULL,
+    status TEXT NOT NULL,                   -- active | finished | failed | abandoned
+    turns TEXT NOT NULL DEFAULT '[]',       -- JSON [{question, answer, reaction, rating}]
+    result TEXT,                            -- JSON final scorecard
+    credit_charged INTEGER NOT NULL DEFAULT 1,
+    provider TEXT,
+    cost_estimate REAL,
+    error_code TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT
+  );
+  CREATE INDEX idx_grill_user ON grill_sessions(user_id, created_at);
+  CREATE INDEX idx_grill_idea ON grill_sessions(idea_id, created_at);
+  CREATE TABLE pivot_sets (
+    id TEXT PRIMARY KEY,
+    idea_id TEXT NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    analysis_id TEXT NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+    language TEXT NOT NULL,
+    status TEXT NOT NULL,                   -- running | completed | failed
+    result TEXT,                            -- JSON {pivots: [...]}
+    credit_charged INTEGER NOT NULL DEFAULT 1,
+    provider TEXT,
+    cost_estimate REAL,
+    error_code TEXT,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE INDEX idx_pivots_user ON pivot_sets(user_id, created_at);
+  CREATE INDEX idx_pivots_idea ON pivot_sets(idea_id, created_at);
+  CREATE TABLE pro_interest (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, -- pressed "Get Pro"; nobody is charged
+    source TEXT NOT NULL,                   -- where they pressed it (pricing page, out of credits...)
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

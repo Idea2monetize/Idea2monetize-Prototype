@@ -36,7 +36,7 @@ The app refuses to start in production when `APP_SECRET` is missing or when `MAI
 4. Register, analyse one idea, use "Forgot password?" and receive the email, download your data, delete the test account.
 5. Set a spending limit in the Anthropic console. `GLOBAL_DAILY_TOKEN_LIMIT` caps tokens per day inside the app as a second guard.
 6. Backups: copy `/data/nexora.db` daily (many hosts offer volume snapshots). While the app runs, copy with `sqlite3 /data/nexora.db ".backup /data/backup.db"` rather than a plain file copy.
-7. A short privacy notice that says what is stored (email, ideas, analyses, notes, and emails that landing-page visitors leave for the founder), that ideas are sent to the AI provider for analysis, and that users can download or delete everything under **Account**. Have it checked for KVKK / GDPR before a public launch.
+7. A short privacy notice that says what is stored (email, ideas, analyses, notes, investor-grill answers, the Pro waiting list, and emails that landing-page visitors leave for the founder), that ideas are sent to the AI provider for analysis, and that users can download or delete everything under **Account**. Have it checked for KVKK / GDPR before a public launch.
 
 ## Usage numbers
 On the server (or on a copy of the database): `npm run stats`. It prints sign-ups, the funnel (idea → analysis → checks → evidence → update), landing pages, market watch and next-steps use, how many people came back 7 and 30 days after signing up, failed analyses and the AI cost this month. It only counts; it never prints emails or idea text.

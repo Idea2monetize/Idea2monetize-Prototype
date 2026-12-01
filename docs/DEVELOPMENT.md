@@ -44,6 +44,9 @@ Each analysis ends with the riskiest questions, each with a way to test it (who 
 ### Next steps and market watch
 **First-customers plan**: in the idea workspace, one free plan per finished analysis (AI task `customer-plan`). **Costs and profit**: the founder's guesses, saved per idea; the projection is computed by `public/calc.js`. **Weekly market watch**: one idea per account; the first summary comes right away, then weekly (AI task `market-watch`, one web-search call). The server checks for due watches every `WATCH_CHECK_MINUTES` (default 60); the summary is also emailed.
 
+### Stress-test, idea battle and pricing
+**Investor grill** (`#/grill/<id>`, AI task `grill`): 5 questions from a sceptical investor, each answer rated 1-5, then a scorecard; the score is computed by code. **Pivot explorer** (AI task `pivots`, background job): 3-4 changed versions of an analysed idea with quick scores; one can be turned into a new idea. Both use one monthly credit, shared with analyses. **Idea battle** (`#/battle`): compares 2-3 analysed ideas without AI. **Pricing** (`#/pricing`): "Get Pro" only joins a waiting list (`pro_interest`); there are no payments yet. The planned Pro price is `PRO_PRICE` in `public/app.js`.
+
 ### Accounts
 **Forgot password?** on the sign-in page emails a link that works once, for 60 minutes. Locally (`MAIL_PROVIDER=log`) the email is printed in the terminal where `npm start` runs instead of being sent. Under **Account**: change password, download all your data (JSON), delete the account with everything in it.
 
@@ -55,7 +58,7 @@ See [docs/DEPLOY.md](DEPLOY.md): a `Dockerfile`, the settings a server needs, an
 
 ## Tests
 ```bash
-npm test                     # 66 unit and API tests, no network needed, never calls a real AI provider
+npm test                     # 74 unit and API tests, no network needed, never calls a real AI provider
 node tests/e2e/smoke.cjs     # optional browser test (needs Playwright; see the file header)
 ```
 
@@ -74,6 +77,9 @@ src/
     validation/         checks, evidence, survey links and landing pages (the validation tracker)
     watch/              weekly market watch (scheduled web search + email)
     nextsteps/          first-customers plan and the saved calculator numbers
+    grill/              investor grill (practice questions, ratings, scorecard)
+    pivots/             pivot explorer (other versions of an idea with quick scores)
+    pricing/            "Get Pro" waiting list (no payments)
     sharing/            read-only report links
     ideas/              create, read, update, delete ideas (always scoped to the owner)
     analysis/           prompt, result schema + validation, job runner
@@ -91,7 +97,7 @@ Dockerfile              container image for hosting (DEPLOY.md)
 
 ## API (v1, JSON): the same one a mobile app will use
 `POST /api/v1/auth/register|login|logout|forgot|reset` · `GET /session` · `GET|PATCH /me` · `POST /me/password` · `GET /me/export` · `POST /me/delete` · `GET|POST /ideas` · `GET|PUT|DELETE /ideas/:id` ·
-`GET|POST|DELETE /analyses/:id/share` · `GET|POST|PATCH /checks/:id/survey` · `GET|POST|PATCH /checks/:id/landing` · `GET|POST|PATCH|DELETE /ideas/:id/watch` · `GET|POST /ideas/:id/customer-plan` · `GET|PUT /ideas/:id/numbers` ·
+`GET|POST|DELETE /analyses/:id/share` · `GET|POST|PATCH /checks/:id/survey` · `GET|POST|PATCH /checks/:id/landing` · `GET|POST|PATCH|DELETE /ideas/:id/watch` · `GET|POST /ideas/:id/customer-plan` · `GET|PUT /ideas/:id/numbers` · `GET|POST /ideas/:id/grill` · `GET /grill/:id` · `POST /grill/:id/answers` · `GET|POST /ideas/:id/pivots` · `GET|POST|DELETE /pro-interest` ·
 public: `GET /public/reports/:token`, `GET /public/surveys/:token`, `POST /public/surveys/:token/responses`, `GET /public/landing/:token`, `POST /public/landing/:token/click|signups` ·
 `POST /ideas/:id/analyses` (returns 202, the analysis runs in the background) · `GET /ideas/:id/analyses` · `GET /analyses/:id` · `GET /usage` · `GET /health`
 

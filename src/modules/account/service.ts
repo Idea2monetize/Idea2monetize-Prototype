@@ -38,6 +38,11 @@ export class AccountService {
         .map((r) => ({ ...r, result: json(r.result) })),
       customerPlans: all('SELECT id, analysis_id, status, language, result, error_code, created_at, completed_at FROM customer_plans WHERE user_id = ? ORDER BY created_at')
         .map((r) => ({ ...r, result: json(r.result) })),
+      investorGrills: all('SELECT id, idea_id, analysis_id, language, status, turns, result, created_at, finished_at FROM grill_sessions WHERE user_id = ? ORDER BY created_at')
+        .map((r) => ({ ...r, turns: json(r.turns), result: json(r.result) })),
+      pivotIdeas: all('SELECT id, idea_id, analysis_id, language, status, result, error_code, created_at, completed_at FROM pivot_sets WHERE user_id = ? ORDER BY created_at')
+        .map((r) => ({ ...r, result: json(r.result) })),
+      proWaitingList: all('SELECT source, created_at FROM pro_interest WHERE user_id = ?'),
       costProfitNumbers: all('SELECT idea_id, inputs, updated_at FROM idea_numbers WHERE user_id = ?').map((r) => ({ ...r, inputs: json(r.inputs) })),
       sharedLinks: all('SELECT analysis_id, created_at, revoked_at, views, last_viewed_at FROM report_shares WHERE user_id = ? ORDER BY created_at'),
       activity: all('SELECT action, created_at FROM audit_log WHERE user_id = ? ORDER BY created_at'),
@@ -45,14 +50,14 @@ export class AccountService {
   }
 
   /**
-   * Permanently deletes the account and all its data (ideas, analyses, checks, evidence, surveys and their answers, landing pages and their sign-ups, market watch, plans, sessions, activity).
+   * Permanently deletes the account and all its data (ideas, analyses, checks, evidence, surveys and their answers, landing pages and their sign-ups, market watch, plans, investor grills, pivot ideas, the Pro waiting list, sessions, activity).
    * AI usage rows are kept for cost accounting, but are no longer linked to the person (user_id becomes "deleted").
    */
   async delete(userId: string, password: unknown): Promise<void> {
     await this.identity.checkPassword(userId, password);
     const running = this.db.prepare("SELECT COUNT(*) AS n FROM analyses WHERE user_id = ? AND status IN ('queued','running')").get(userId) as { n: number };
     if (running.n > 0) throw new HttpError(409, 'analysis_in_progress');
-    const planRunning = this.db.prepare("SELECT COUNT(*) AS n FROM customer_plans WHERE user_id = ? AND status = 'running'").get(userId) as { n: number };
+    const planRunning = this.db.prepare("SELECT (SELECT COUNT(*) FROM customer_plans WHERE user_id = ?1 AND status = 'running') + (SELECT COUNT(*) FROM pivot_sets WHERE user_id = ?1 AND status = 'running') AS n").get(userId) as { n: number };
     if (planRunning.n > 0) throw new HttpError(409, 'analysis_in_progress');
     tx(this.db, () => {
       this.db.prepare("UPDATE usage_events SET user_id = 'deleted' WHERE user_id = ?").run(userId);

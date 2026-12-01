@@ -27,7 +27,7 @@ export const newBudget = (userId: string, analysisId: string, maxOutputTokens: n
 });
 
 /** Which model tier each task runs on. Unknown tasks use "standard". New tasks are added here, not in callers. */
-export const TASK_TIERS: Record<string, Tier> = { analysis: 'standard', research: 'standard', 'market-watch': 'standard', 'customer-plan': 'standard' };
+export const TASK_TIERS: Record<string, Tier> = { analysis: 'standard', research: 'standard', 'market-watch': 'standard', 'customer-plan': 'standard', grill: 'standard', pivots: 'standard' };
 
 /**
  * The only door to AI. Modules ask for a named task and get validated data back; they never see a provider,
