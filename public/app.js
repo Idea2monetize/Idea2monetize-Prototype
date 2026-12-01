@@ -1252,20 +1252,27 @@ function homeView() {
   const faq = (q, a) => h('details', null, h('summary', null, q), h('p', null, a));
 
   shell(h('div', { class: 'home' },
-    h('section', { class: 'home-hero' }, h('div', { class: 'wrap' },
+    h('section', { class: 'home-hero' }, h('div', { class: 'wrap hero-grid' },
       h('div', { class: 'hero-copy reveal' },
-        h('h1', null, t('home.hero.title')),
+        h('span', { class: 'eyebrow' }, t('home.hero.eyebrow')),
+        h('h1', null, t('home.hero.title1'), ' ', h('span', { class: 'mark' }, t('home.hero.titleMark')), t('home.hero.title2')),
         h('p', { class: 'hero-sub' }, t('home.hero.text')),
         tryBox(),
-        h('p', { class: 'hero-note' }, t('home.hero.note'))),
-      h('div', { class: 'hero-shot reveal delay' }, reportExcerpt(true)))),
+        h('ul', { class: 'hero-points' }, ['p1', 'p2', 'p3'].map((k) => h('li', null, h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'), t('home.hero.' + k))))),
+      h('div', { class: 'hero-demo reveal delay' }, heroDemo()))),
+    h('section', { class: 'stat-strip' }, h('div', { class: 'wrap stats' },
+      [['6', 'home.stat.scores'], ['5', 'home.stat.risks'], ['100%', 'home.stat.labels'], ['0', 'home.stat.card']].map(([n, k]) =>
+        h('div', { class: 'stat' }, h('span', { class: 'stat-n num' }, n), h('span', { class: 'stat-l' }, t(k)))))),
 
     h('section', { class: 'home-sec' }, h('div', { class: 'wrap' },
       head(t('home.how.title'), t('home.how.text')),
-      h('div', { class: 'features three' },
-        card('1', t('home.how.1.title'), t('home.how.1.text')),
-        card('2', t('home.how.2.title'), t('home.how.2.text')),
-        card('3', t('home.how.3.title'), t('home.how.3.text'))))),
+      h('div', { class: 'how-steps' },
+        howStep('1', 'home.how.1', h('div', { class: 'mini-input' }, t('home.demo.3.idea'), h('span', { class: 'dm-caret', 'aria-hidden': 'true' }))),
+        howStep('2', 'home.how.2', h('div', { class: 'mini-sources' }, ['home.how.src1', 'home.how.src2', 'home.how.src3'].map((k) =>
+          h('span', { class: 'src-chip' }, h('span', { class: 'dm-ok' }, '✓'), t(k))))),
+        howStep('3', 'home.how.3', h('div', { class: 'mini-scores' }, [['feasibility', 8], ['customer_demand', 7], ['competition', 4]].map(([d, v]) =>
+          h('div', { class: 'dm-row' }, h('span', { class: 'dm-name' }, t('dim.' + d)), bar(v * 10), h('b', { class: 'num' }, String(v)))),
+          h('span', { class: 'badge warn' }, t('grade.needs_work'))))))),
 
     h('section', { class: 'home-sec tinted' }, h('div', { class: 'wrap' },
       head(t('home.get.title'), t('home.get.text')),
@@ -1298,6 +1305,111 @@ function homeView() {
 
     h('footer', { class: 'home-foot' }, h('div', { class: 'wrap' },
       h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', null, t('home.foot.note'))))), 'home');
+  revealOnScroll(document.querySelectorAll('.home .feature, .home .how-step, .home .sec-head, .home .final, .home .faq-list, .home .stat'));
+}
+
+/** One "How it works" step: a number, a small picture of that part of the app, a title and a sentence. */
+function howStep(n, key, picture) {
+  return h('div', { class: 'how-step' },
+    h('div', { class: 'how-pic', 'aria-hidden': 'true' }, picture),
+    h('div', { class: 'how-text' }, h('span', { class: 'how-n' }, n), h('h3', null, t(key + '.title')), h('p', null, t(key + '.text'))));
+}
+
+/** Sections fade up as they come into view. Without IntersectionObserver (or with reduced motion) they are simply shown. */
+function revealOnScroll(els) {
+  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const io = new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0.15 });
+  els.forEach((el, i) => { el.classList.add('scroll-in'); el.style.transitionDelay = (i % 3) * 90 + 'ms'; io.observe(el); });
+}
+
+/**
+ * The animated example on the home page: an idea is typed, the web search runs, the six scores fill,
+ * the verdict appears, then one finding and one risk. Three examples play in a loop.
+ * Clearly marked as an example; with reduced motion the finished first example is shown without animation.
+ */
+const DEMOS = [
+  { grade: 'promising', scores: [7, 6, 8, 8, 5, 7] },
+  { grade: 'high_risk', scores: [6, 4, 4, 5, 3, 5] },
+  { grade: 'needs_work', scores: [8, 5, 6, 7, 4, 5] },
+];
+const DEMO_DIMS = ['feasibility', 'originality', 'market_potential', 'customer_demand', 'competition', 'scalability'];
+function heroDemo() {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ideaText = h('span', { class: 'dm-text' });
+  const caret = h('span', { class: 'dm-caret', 'aria-hidden': 'true' });
+  const status = h('div', { class: 'dm-status' });
+  const rows = DEMO_DIMS.map((d) => {
+    const fill = h('span'); const num = h('b', { class: 'num' }, '–');
+    return { el: h('div', { class: 'dm-row' }, h('span', { class: 'dm-name' }, t('dim.' + d)), h('div', { class: 'bar' }, fill), num), fill, num };
+  });
+  const verdict = h('div', { class: 'dm-verdict' });
+  const findings = h('div', { class: 'dm-findings' });
+  const dots = h('div', { class: 'dm-dots', 'aria-hidden': 'true' }, DEMOS.map(() => h('span')));
+  const card = h('figure', { class: 'demo', 'aria-label': t('home.demo.aria') },
+    h('div', { class: 'dm-top' }, h('span', { class: 'dm-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 18, height: 18 }), t('app.name')), h('span', { class: 'badge neutral' }, t('home.demo.example'))),
+    h('div', { class: 'dm-input' }, ideaText, caret),
+    status,
+    h('div', { class: 'dm-scores' }, rows.map((r) => r.el)),
+    verdict, findings, dots);
+
+  const timers = [];
+  const later = (ms, fn) => new Promise((res) => timers.push(setTimeout(() => { if (card.isConnected || ms === 0) fn?.(); res(); }, ms)));
+  const alive = () => card.isConnected;
+  const reset = () => {
+    ideaText.textContent = ''; status.replaceChildren(); verdict.replaceChildren(); findings.replaceChildren();
+    verdict.className = 'dm-verdict'; card.classList.remove('fade');
+    rows.forEach((r) => { r.fill.style.width = '0%'; r.num.textContent = '–'; });
+  };
+  const showFinal = (i) => {
+    const d = DEMOS[i];
+    ideaText.textContent = t(`home.demo.${i + 1}.idea`);
+    status.replaceChildren(h('span', { class: 'dm-ok' }, '✓'), t('home.demo.searched'));
+    rows.forEach((r, k) => { r.fill.style.width = d.scores[k] * 10 + '%'; r.num.textContent = String(d.scores[k]); });
+    const avg = d.scores.reduce((a, b) => a + b, 0) / d.scores.length;
+    verdict.replaceChildren(h('span', { class: 'badge big ' + GRADE_KIND[d.grade] }, t('grade.' + d.grade)), h('span', { class: 'dm-avg num' }, avg.toFixed(1), h('small', null, ' /10')));
+    verdict.classList.add('on');
+    findings.replaceChildren(
+      h('div', { class: 'dm-f' }, h('span', { class: 'badge ok' }, t('label.sourced')), h('p', null, t(`home.demo.${i + 1}.finding`))),
+      h('div', { class: 'dm-f risk' }, h('span', { class: 'badge bad' }, t('home.demo.risk')), h('p', null, t(`home.demo.${i + 1}.risk`))));
+    [...dots.children].forEach((x, k) => x.classList.toggle('on', k === i));
+  };
+  if (still) { showFinal(0); return card; }
+
+  const play = async (i) => {
+    if (!alive()) return;
+    reset();
+    [...dots.children].forEach((x, k) => x.classList.toggle('on', k === i));
+    const d = DEMOS[i];
+    const text = t(`home.demo.${i + 1}.idea`);
+    await later(500);
+    for (let c = 1; c <= text.length; c++) { await later(28); if (!alive()) return; ideaText.textContent = text.slice(0, c); }
+    await later(350);
+    status.replaceChildren(h('span', { class: 'spinner tiny' }), t('home.demo.searching'));
+    await later(1300); if (!alive()) return;
+    status.replaceChildren(h('span', { class: 'dm-ok' }, '✓'), t('home.demo.searched'));
+    for (let k = 0; k < rows.length; k++) {
+      await later(170); if (!alive()) return;
+      rows[k].fill.style.width = d.scores[k] * 10 + '%';
+      const target = d.scores[k];
+      for (let n = 1; n <= target; n++) timers.push(setTimeout(() => { rows[k].num.textContent = String(n); }, n * 45));
+    }
+    await later(650); if (!alive()) return;
+    const avg = d.scores.reduce((a, b) => a + b, 0) / d.scores.length;
+    verdict.replaceChildren(h('span', { class: 'badge big ' + GRADE_KIND[d.grade] }, t('grade.' + d.grade)), h('span', { class: 'dm-avg num' }, avg.toFixed(1), h('small', null, ' /10')));
+    verdict.classList.add('on');
+    await later(550); if (!alive()) return;
+    findings.append(h('div', { class: 'dm-f in' }, h('span', { class: 'badge ok' }, t('label.sourced')), h('p', null, t(`home.demo.${i + 1}.finding`))));
+    await later(450); if (!alive()) return;
+    findings.append(h('div', { class: 'dm-f risk in' }, h('span', { class: 'badge bad' }, t('home.demo.risk')), h('p', null, t(`home.demo.${i + 1}.risk`))));
+    await later(4200); if (!alive()) return;
+    card.classList.add('fade');
+    await later(450); if (!alive()) return;
+    play((i + 1) % DEMOS.length);
+  };
+  // reserve the finished size first so the page does not jump, then start once the card is on the page
+  showFinal(0);
+  requestAnimationFrame(() => { card.style.minHeight = card.offsetHeight + 'px'; play(0); });
+  return card;
 }
 
 // ---------- router ----------
