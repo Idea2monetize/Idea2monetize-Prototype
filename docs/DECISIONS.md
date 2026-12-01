@@ -76,5 +76,12 @@ Smaller MVP scope; English default with Turkish at launch; solo developer; no fi
 | P42 | **Spam limits**: hidden trap field (bots are told it worked, nothing is stored), 20 answers per minute per IP on the endpoint, 20 answers per survey per IP per hour (a class on school Wi-Fi shares one address), 300 answers per survey, 1000 characters per answer, at least one answer. The founder can close and reopen the link. Deleting the idea hides the page; deleting the account deletes the answers. | Enough to stop casual abuse without blocking real groups. |
 | P43 | **Survey answers are evidence**: a check with answers counts for "Update my analysis". The AI reads the latest 40 answers (each cut to 300 characters) grouped by question, with the total count, marked as anonymous data from strangers, to be weighed by past behaviour over stated intentions. | Keeps the prompt size bounded however many answers arrive. |
 
+## Decisions of 2026-12-01 (shared reports)
+| # | Choice | Why |
+|---|---|---|
+| P44 | **Shared report link** (migration 4 approved by the founder): new table `report_shares`; no existing table changed. Only finished analyses; one active link per analysis (sharing again returns it). Public page `#/r/<token>` (random 16-character token), no account. | Founders show their idea to co-founders, teachers and investors; each shared report brings visitors ("Analyse your idea"). |
+| P45 | **What a shared report shows**: the idea fields and the analysis, plus validation progress **as counts only** (checks done, survey answers, notes; founder decision). Never the email, user id, notes, survey answers or other ideas; the snapshot's evidence is not sent. | Proof of testing without exposing private material. |
+| P46 | **Turning a link off is permanent**; sharing again makes a new link. Views count visits by anyone except the owner. Deleting the idea hides the report; deleting the account deletes the links. | The owner stays in control. |
+
 ## Open decisions (not blocking Phase 1a)
 Before Phase 2 (a migration proposal will be presented first, per G2): whether "idea" becomes "business" with a stage; credit rules for roadmaps and advisor messages (a credit ledger); the fixed list of ordinary versus strategic changes. Later: which Anthropic model per tier; timing of managed authentication and an email service.

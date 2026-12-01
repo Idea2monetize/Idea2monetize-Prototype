@@ -10,6 +10,7 @@ export interface Stats {
   retention: { week1: { eligible: number; returned: number }; day30: { eligible: number; returned: number } };
   analyses: { completed30d: number; failed30d: number; failureCodes30d: Record<string, number> };
   surveys: { created: number; answers: number; answers7d: number };
+  sharedReports: { links: number; people: number; views: number };
   aiCostThisMonthUsd: number | null;
   cohorts: { week: string; signups: number; analysed: number; returnedAfter7d: number }[];
 }
@@ -68,6 +69,11 @@ export function computeStats(db: DatabaseSync, now: Date): Stats {
       failed30d: n("SELECT COUNT(*) AS n FROM analyses WHERE status = 'failed' AND created_at >= ?", iso(t - 30 * DAY)),
       failureCodes30d: codes,
     },
+    sharedReports: {
+      links: n('SELECT COUNT(*) AS n FROM report_shares'),
+      people: n('SELECT COUNT(DISTINCT user_id) AS n FROM report_shares'),
+      views: n('SELECT COALESCE(SUM(views), 0) AS n FROM report_shares'),
+    },
     surveys: {
       created: n('SELECT COUNT(*) AS n FROM surveys'),
       answers: n('SELECT COUNT(*) AS n FROM survey_responses'),
@@ -107,6 +113,7 @@ export function formatStats(s: Stats): string {
     `Analyses in 30 days: ${s.analyses.completed30d} completed, ${s.analyses.failed30d} failed` +
       (Object.keys(s.analyses.failureCodes30d).length ? ` (${Object.entries(s.analyses.failureCodes30d).map(([k, v]) => `${k} ${v}`).join(', ')})` : ''),
     `Survey links: ${s.surveys.created}, answers ${s.surveys.answers} (${s.surveys.answers7d} in the last 7 days). Each answer is a visit from someone who may not know Nexora yet.`,
+    `Shared reports: ${s.sharedReports.links} links by ${s.sharedReports.people} people, opened ${s.sharedReports.views} times.`,
     `AI cost this month: ${s.aiCostThisMonthUsd === null ? 'unknown (set the AI_PRICE_* variables)' : '$' + s.aiCostThisMonthUsd.toFixed(2)}`,
     '',
     'Weekly sign-up groups (week starting)   signed up   analysed   came back after 7 days',

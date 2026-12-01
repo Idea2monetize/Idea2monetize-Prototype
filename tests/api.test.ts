@@ -532,13 +532,13 @@ test('evidence update: the free update works even when the monthly credits are u
   } finally { await app.close(); }
 });
 
-test('database: migrations 2 (validation) and 3 (surveys) are applied', async () => {
+test('database: migrations 2 (validation), 3 (surveys) and 4 (shared reports) are applied', async () => {
   const app = await startApp();
   try {
     const v = app.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number };
-    assert.equal(v.v, 3);
+    assert.equal(v.v, 4);
     const tables = (app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
-    for (const t of ['checks', 'evidence', 'surveys', 'survey_responses']) assert.ok(tables.includes(t), t);
+    for (const t of ['checks', 'evidence', 'surveys', 'survey_responses', 'report_shares']) assert.ok(tables.includes(t), t);
   } finally { await app.close(); }
 });
 
@@ -769,5 +769,73 @@ test('survey link: public page, anonymous answers, limits, closing, evidence for
     // deleting the account removes the answers too
     await api(app, 'POST', '/api/v1/me/delete', { token: u.token, body: { password: 'correct-horse-battery' } });
     assert.equal((app.db.prepare('SELECT COUNT(*) AS n FROM survey_responses').get() as { n: number }).n, 0);
+  } finally { await app.close(); }
+});
+
+test('shared report: read-only link, no private data, view count, turn off, follows deletion', async () => {
+  const app = await startApp({}, createMockProvider({ delayMs: 50 }));
+  try {
+    const u = await registerUser(app);
+    const other = await registerUser(app);
+    const idea = await createIdea(app, u.token);
+    const a = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en' } });
+    const id = a.json.analysis.id;
+    assert.equal((await api(app, 'POST', `/api/v1/analyses/${id}/share`, { token: u.token })).json.error.code, 'analysis_not_ready');
+    await app.analysis.idle();
+
+    // only the owner
+    assert.equal((await api(app, 'POST', `/api/v1/analyses/${id}/share`, { token: other.token })).status, 404);
+    assert.equal((await api(app, 'GET', `/api/v1/analyses/${id}/share`, { token: u.token })).json.share, null);
+    const sh = await api(app, 'POST', `/api/v1/analyses/${id}/share`, { token: u.token });
+    assert.equal(sh.status, 201);
+    const token = sh.json.share.token;
+    assert.match(token, /^[\w-]{16}$/);
+    assert.equal((await api(app, 'POST', `/api/v1/analyses/${id}/share`, { token: u.token })).json.share.token, token, 'sharing twice keeps one link');
+
+    // validation progress with private notes and survey answers
+    const checks = (await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks/from-analysis`, { token: u.token })).json.checks;
+    await api(app, 'POST', `/api/v1/checks/${checks[0].id}/evidence`, { token: u.token, body: { note: 'SECRET-NOTE from a call' } });
+    await api(app, 'PATCH', `/api/v1/checks/${checks[0].id}`, { token: u.token, body: { outcome: 'supports' } });
+    const s = (await api(app, 'POST', `/api/v1/checks/${checks[1].id}/survey`, { token: u.token, body: {} })).json.survey;
+    await api(app, 'POST', `/api/v1/public/surveys/${s.token}/responses`, { body: { answers: ['SECRET-ANSWER', ''] } });
+
+    // public view, no account
+    const pub = await api(app, 'GET', `/api/v1/public/reports/${token}`);
+    assert.equal(pub.status, 200);
+    const rep = pub.json.report;
+    assert.equal(rep.idea.title, IDEA.title);
+    assert.equal(rep.sample, true);
+    assert.ok(rep.result.scores.length === 6);
+    assert.deepEqual(rep.validation, { checksDone: 1, checksTotal: 2, surveyAnswers: 1, notes: 1 });
+    const raw = JSON.stringify(pub.json);
+    for (const secret of [u.email, u.user.id, 'SECRET-NOTE', 'SECRET-ANSWER', 'scrypt$']) assert.ok(!raw.includes(secret), secret);
+    assert.equal((await api(app, 'GET', '/api/v1/public/reports/nope')).status, 404);
+
+    // views: strangers count, the owner does not
+    await api(app, 'GET', `/api/v1/public/reports/${token}`, { token: u.token });
+    await api(app, 'GET', `/api/v1/public/reports/${token}`, { token: other.token });
+    assert.equal((await api(app, 'GET', `/api/v1/analyses/${id}/share`, { token: u.token })).json.share.views, 2);
+
+    // an update with evidence: its report says so, and never contains the evidence
+    const upd = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en', mode: 'evidence' } });
+    await app.analysis.idle();
+    const t2 = (await api(app, 'POST', `/api/v1/analyses/${upd.json.analysis.id}/share`, { token: u.token })).json.share.token;
+    const rep2 = await api(app, 'GET', `/api/v1/public/reports/${t2}`);
+    assert.equal(rep2.json.report.evidenceUsed, 2);
+    assert.ok(!JSON.stringify(rep2.json).includes('SECRET'));
+
+    // turn off: gone for good; sharing again makes a new link
+    assert.equal((await api(app, 'DELETE', `/api/v1/analyses/${id}/share`, { token: other.token })).status, 404);
+    assert.equal((await api(app, 'DELETE', `/api/v1/analyses/${id}/share`, { token: u.token })).status, 204);
+    assert.equal((await api(app, 'GET', `/api/v1/public/reports/${token}`)).status, 404);
+    const again = (await api(app, 'POST', `/api/v1/analyses/${id}/share`, { token: u.token })).json.share.token;
+    assert.notEqual(again, token);
+    assert.equal((await api(app, 'GET', `/api/v1/public/reports/${token}`)).status, 404);
+
+    // deleting the idea hides it; deleting the account removes the links
+    await api(app, 'DELETE', `/api/v1/ideas/${idea.id}`, { token: u.token });
+    assert.equal((await api(app, 'GET', `/api/v1/public/reports/${again}`)).status, 404);
+    await api(app, 'POST', '/api/v1/me/delete', { token: u.token, body: { password: 'correct-horse-battery' } });
+    assert.equal((app.db.prepare('SELECT COUNT(*) AS n FROM report_shares').get() as { n: number }).n, 0);
   } finally { await app.close(); }
 });

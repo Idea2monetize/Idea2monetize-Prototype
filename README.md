@@ -46,6 +46,8 @@ Every statement is labelled: **Sourced** (linked to a page the search found), **
 
 **4. Update the analysis with your evidence.** Nexora re-scores the idea using what you found and shows what changed. Claims backed by your evidence become *Verified*. One update per idea per month is free.
 
+**5. Share the report.** One click makes a read-only link for a co-founder, teacher, mentor or investor. They see the analysis and how much you tested it (counts only), never your email, notes or survey answers. You can see how often it was opened and turn the link off at any time.
+
 **Also:** English and Turkish; private workspaces (only you see your ideas); password reset; download all your data or delete your account at any time.
 
 ## Run it
@@ -65,6 +67,7 @@ Without an AI key everything works with an **offline stand-in** that writes plac
 |---|---|
 | Idea analysis with web research and sources | Built; tested with the offline stand-in only |
 | Validation checklist, survey links, evidence updates | Built and tested |
+| Shareable read-only reports | Built and tested |
 | Accounts, password reset, data download and deletion | Built and tested |
 | English and Turkish | Built and tested |
 | Real AI quality and cost | Not measured yet |

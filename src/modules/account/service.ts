@@ -31,6 +31,7 @@ export class AccountService {
       evidence: all('SELECT id, check_id, note, created_at FROM evidence WHERE user_id = ? ORDER BY created_at'),
       surveys: all('SELECT id, check_id, language, intro, questions, status, created_at, closed_at FROM surveys WHERE user_id = ? ORDER BY created_at')
         .map((s) => ({ ...s, questions: json(s.questions), responses: (this.db.prepare('SELECT answers, created_at FROM survey_responses WHERE survey_id = ? ORDER BY created_at').all(s.id as string) as Record<string, unknown>[]).map((r) => ({ ...r, answers: json(r.answers) })) })),
+      sharedLinks: all('SELECT analysis_id, created_at, revoked_at, views, last_viewed_at FROM report_shares WHERE user_id = ? ORDER BY created_at'),
       activity: all('SELECT action, created_at FROM audit_log WHERE user_id = ? ORDER BY created_at'),
     };
   }

@@ -50,7 +50,7 @@ See [docs/DEPLOY.md](DEPLOY.md): a `Dockerfile`, the settings a server needs, an
 
 ## Tests
 ```bash
-npm test                     # 56 unit and API tests, no network needed, never calls a real AI provider
+npm test                     # 57 unit and API tests, no network needed, never calls a real AI provider
 node tests/e2e/smoke.cjs     # optional browser test (needs Playwright; see the file header)
 ```
 
@@ -67,6 +67,7 @@ src/
     account/            download all of a user's data, delete the account
     mail/               outgoing email: "log" (prints, local) or "resend"
     validation/         checks, evidence and survey links (the validation tracker)
+    sharing/            read-only report links
     ideas/              create, read, update, delete ideas (always scoped to the owner)
     analysis/           prompt, result schema + validation, job runner
     ai/                 gateway + provider adapters (mock, anthropic): the only code that talks to AI
@@ -83,7 +84,7 @@ Dockerfile              container image for hosting (DEPLOY.md)
 
 ## API (v1, JSON): the same one a mobile app will use
 `POST /api/v1/auth/register|login|logout|forgot|reset` · `GET /session` · `GET|PATCH /me` · `POST /me/password` · `GET /me/export` · `POST /me/delete` · `GET|POST /ideas` · `GET|PUT|DELETE /ideas/:id` ·
-`GET|POST|PATCH /checks/:id/survey` · public: `GET /public/surveys/:token`, `POST /public/surveys/:token/responses` ·
+`GET|POST|DELETE /analyses/:id/share` · `GET|POST|PATCH /checks/:id/survey` · public: `GET /public/reports/:token`, `GET /public/surveys/:token`, `POST /public/surveys/:token/responses` ·
 `POST /ideas/:id/analyses` (returns 202, the analysis runs in the background) · `GET /ideas/:id/analyses` · `GET /analyses/:id` · `GET /usage` · `GET /health`
 
 Auth: HttpOnly cookie for the web UI, or `Authorization: Bearer <token>` for other clients.

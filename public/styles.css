@@ -369,3 +369,27 @@ button.small-btn { height: 36px; margin-top: .75rem; font-size: .88rem; }
 .ps-foot { text-align: center; margin: 1.4rem 0 0; font-size: .84rem; }
 .ps-foot a { display: inline-flex; align-items: center; gap: .45rem; color: var(--muted); }
 .ps-foot a:hover { color: var(--primary); }
+
+/* ---------- share a report ---------- */
+.an-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.an-head h1 { margin: 0; }
+.share-ctl { position: relative; flex: none; }
+.share-panel { position: absolute; inset-inline-end: 0; top: calc(100% + .5rem); z-index: 20; width: min(440px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 1.1rem 1.2rem; animation: rise .25s var(--ease) both; }
+.share-panel[hidden] { display: none; }
+.share-panel h3 { margin: 0 0 .3rem; font-size: 1rem; }
+.share-panel > p.muted { font-size: .88rem; margin: 0 0 .9rem; }
+.share-panel .share-row { margin-top: .5rem; }
+.share-foot { display: flex; justify-content: space-between; align-items: center; margin-top: .9rem; padding-top: .7rem; border-top: 1px solid var(--border); font-size: .86rem; }
+.shared-head { padding: .5rem 0 .25rem; }
+.shared-head h1 { font-size: clamp(1.6rem, 4vw, 2.1rem); letter-spacing: -0.02em; margin-bottom: .5rem; }
+.shared-head .lead { font-size: 1.05rem; color: var(--text-2); max-width: 760px; margin: 0 0 1rem; }
+.idea-facts { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 0 0 1rem; font-size: .92rem; max-width: 760px; }
+.idea-facts dt { color: var(--muted); font-weight: 600; }
+.idea-facts dd { margin: 0; color: var(--text-2); }
+.card.tested { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; border-color: #c9ead9; background: linear-gradient(0deg, var(--ok-soft), var(--surface)); }
+.card.tested h2 { margin-bottom: .2rem; color: var(--ok); }
+.card.tested p { margin: 0; }
+.card.tested .val-progress { min-width: 200px; }
+.card.shared-cta { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; background: var(--primary-soft); border-color: #d9ddfd; }
+.card.shared-cta p { margin: 0; max-width: 560px; }
+@media (max-width: 640px) { .an-head { flex-direction: column; } .share-panel { inset-inline-end: auto; inset-inline-start: 0; } }

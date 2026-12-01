@@ -126,6 +126,20 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_responses_survey ON survey_responses(survey_id, created_at);
   `,
+  // 4 (2026-12-01, approved by the founder): share a report as a read-only link. New table only.
+  `
+  CREATE TABLE report_shares (
+    id TEXT PRIMARY KEY,
+    analysis_id TEXT NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,             -- the secret part of the public link
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,                        -- set when the owner turns the link off; a turned-off link never works again
+    views INTEGER NOT NULL DEFAULT 0,       -- opened by someone other than the owner
+    last_viewed_at TEXT
+  );
+  CREATE INDEX idx_shares_analysis ON report_shares(analysis_id, revoked_at);
+  `,
 ];
 
 export function openDb(path: string): Db {

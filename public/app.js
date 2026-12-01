@@ -646,12 +646,30 @@ async function analysisView(id) {
       a.creditCharged === 0 ? h('p', { class: 'muted' }, t('an.refunded')) : null)), 'dash');
     return;
   }
-  const r = a.result;
+  const plan = a.result.validationPlan || (a.result.questionsToValidate || []).map((question) => ({ question, action: '' }));
+  const startBtn = plan.length ? h('button', { class: 'primary small-btn', onclick: async () => {
+    try { await api('POST', `/ideas/${a.ideaId}/checks/from-analysis`); } catch { /* already there or none: the workspace shows the state */ }
+    try { sessionStorage.setItem('nexora.scrollValidate', '1'); } catch {}
+    location.hash = `#/ideas/${a.ideaId}`;
+  } }, t('an.startValidating')) : null;
+  const sources = a.result.sources || [];
+  shell(h('div', { class: 'stack' },
+    back,
+    h('div', { class: 'an-head' }, h('h1', null, a.ideaSnapshot.title), shareControl(a.id)),
+    a.provider === 'mock' ? alertBox('warn', t('an.mockBanner')) : null,
+    (a.result.research || {}).status === 'failed' ? alertBox('warn', t('an.researchFailed')) : null,
+    a.ideaSnapshot.evidenceUpdate ? alertBox('info', (a.ideaSnapshot.evidenceUpdate.evidence.length === 1 ? t('an.updatedBanner1') : t('an.updatedBanner', { n: a.ideaSnapshot.evidenceUpdate.evidence.length }))) : null,
+    sources.length ? alertBox('info', t('an.sourcedBanner')) : alertBox('warn', t('an.unverifiedBanner')),
+    reportSections(a.result, { previousScores: a.previousScores, planAction: startBtn }),
+    h('p', { class: 'muted' }, t('an.meta', { date: fmtDate(a.completedAt), provider: a.provider + (a.model ? '/' + a.model : ''), lang: a.outputLanguage, tokens: a.inputTokens + a.outputTokens }))), 'dash');
+}
+
+/** The body of a report, shared by the owner's view and the public shared view. */
+function reportSections(r, { previousScores = null, planAction = null } = {}) {
   const sources = r.sources || []; // analyses made before research existed have no sources
   const sourcesById = Object.fromEntries(sources.map((s) => [s.id, s]));
-  const research = r.research || { status: 'off' };
   const section = (title, ...kids) => h('div', { class: 'card' }, h('h2', null, title), ...kids);
-  const prevScore = Object.fromEntries((a.previousScores || []).map((p) => [p.dimension, p.score]));
+  const prevScore = Object.fromEntries((previousScores || []).map((p) => [p.dimension, p.score]));
   const delta = (s) => {
     const before = prevScore[s.dimension];
     if (before === undefined || before === s.score) return null;
@@ -659,13 +677,7 @@ async function analysisView(id) {
     return h('span', { class: 'delta ' + (d > 0 ? 'up' : 'down'), title: t('an.was', { score: before }) }, (d > 0 ? '+' : '−') + Math.abs(d));
   };
   const plan = r.validationPlan || (r.questionsToValidate || []).map((question) => ({ question, action: '' }));
-  shell(h('div', { class: 'stack' },
-    back,
-    h('h1', null, a.ideaSnapshot.title),
-    a.provider === 'mock' ? alertBox('warn', t('an.mockBanner')) : null,
-    research.status === 'failed' ? alertBox('warn', t('an.researchFailed')) : null,
-    a.ideaSnapshot.evidenceUpdate ? alertBox('info', (a.ideaSnapshot.evidenceUpdate.evidence.length === 1 ? t('an.updatedBanner1') : t('an.updatedBanner', { n: a.ideaSnapshot.evidenceUpdate.evidence.length }))) : null,
-    sources.length ? alertBox('info', t('an.sourcedBanner')) : alertBox('warn', t('an.unverifiedBanner')),
+  return [
     section(t('an.assessment'),
       h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[r.assessment.grade] }, t('grade.' + r.assessment.grade)),
         h('span', { class: 'muted' }, t('an.classification', { type: t('type.' + r.classification.type), sector: r.classification.sector }), ' · ', t('an.confidence', { level: t('conf.' + r.confidence) }))),
@@ -683,17 +695,90 @@ async function analysisView(id) {
       h('p', null, x.description), h('p', { class: 'muted' }, t('an.mitigation') + ': ' + x.mitigation)))),
     h('div', { class: 'grid cols-2' },
       section(t('an.uncertainties'), h('ul', { class: 'plain' }, r.uncertainties.map((x) => h('li', null, x)))),
-      section(t('an.questions'), h('ul', { class: 'plain plan' }, plan.map((x) => h('li', null, h('span', null, x.question), x.action ? h('span', { class: 'muted' }, x.action) : null))),
-        h('button', { class: 'primary small-btn', onclick: async () => {
-          try { await api('POST', `/ideas/${a.ideaId}/checks/from-analysis`); } catch { /* already there or none: the workspace shows the state */ }
-          try { sessionStorage.setItem('nexora.scrollValidate', '1'); } catch {}
-          location.hash = `#/ideas/${a.ideaId}`;
-        } }, t('an.startValidating')))),
+      section(t('an.questions'), h('ul', { class: 'plain plan' }, plan.map((x) => h('li', null, h('span', null, x.question), x.action ? h('span', { class: 'muted' }, x.action) : null))), planAction)),
     sourcesSection(sources),
     h('p', { class: 'muted' }, t('an.financeNote')),
-    h('p', { class: 'muted' }, t('an.meta', { date: fmtDate(a.completedAt), provider: a.provider + (a.model ? '/' + a.model : ''), lang: a.outputLanguage, tokens: a.inputTokens + a.outputTokens }))), 'dash');
+  ];
 }
 
+// ---------- share a report ----------
+const reportUrl = (token) => `${location.origin}/#/r/${token}`;
+
+/** "Share" button on the owner's analysis; opens a small panel with the link, view count and "turn off". */
+function shareControl(analysisId) {
+  const wrap = h('div', { class: 'share-ctl' });
+  const panel = h('div', { class: 'share-panel', hidden: true });
+  const err = h('div');
+  const draw = (share) => {
+    err.replaceChildren();
+    if (!share) {
+      panel.replaceChildren(h('h3', null, t('sh.title')), h('p', { class: 'muted' }, t('sh.text')), err,
+        h('button', { class: 'primary', onclick: () => run(async () => draw((await api('POST', `/analyses/${analysisId}/share`)).share)) }, t('sh.create')));
+      return;
+    }
+    const url = reportUrl(share.token);
+    const input = h('input', { type: 'text', readonly: true, value: url, 'aria-label': t('sh.link'), onfocus: (e) => e.target.select() });
+    const copy = h('button', { type: 'button', onclick: async () => {
+      try { await navigator.clipboard.writeText(url); copy.textContent = t('sv.copied'); } catch { input.select(); }
+      setTimeout(() => { copy.textContent = t('sv.copy'); }, 2000);
+    } }, t('sv.copy'));
+    panel.replaceChildren(h('h3', null, t('sh.title')), h('p', { class: 'muted' }, t('sh.live')), err,
+      h('div', { class: 'share-row' }, input, copy),
+      h('div', { class: 'share-row' },
+        h('a', { class: 'btn', href: 'https://wa.me/?text=' + encodeURIComponent(t('sh.shareText') + ' ' + url), target: '_blank', rel: 'noopener noreferrer' }, t('sv.whatsapp')),
+        h('a', { class: 'btn', href: '#/r/' + share.token, target: '_blank', rel: 'noopener' }, t('sh.preview'))),
+      h('div', { class: 'share-foot' },
+        h('span', { class: 'muted' }, share.views === 1 ? t('sh.views1') : t('sh.views', { n: share.views })),
+        h('button', { type: 'button', class: 'ghost tiny danger', onclick: () => { if (confirm(t('sh.offConfirm'))) run(async () => { await api('DELETE', `/analyses/${analysisId}/share`); draw(null); }); } }, t('sh.off'))));
+  };
+  const run = async (fn) => { try { await fn(); } catch (ex) { err.replaceChildren(alertBox('error', errText(ex))); } };
+  const btn = h('button', { type: 'button', 'aria-expanded': 'false', onclick: async () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) { panel.replaceChildren(loading()); await run(async () => draw((await api('GET', `/analyses/${analysisId}/share`)).share)); }
+  } }, t('sh.button'));
+  wrap.append(btn, panel);
+  return wrap;
+}
+
+/** The public, read-only report (#/r/<token>). No account; nothing private about the founder is included. */
+async function sharedReportView(token) {
+  const root = document.getElementById('app');
+  const frame = (...kids) => root.replaceChildren(
+    h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' }, brand(), h('span', { class: 'spacer' }),
+      h('a', { class: 'btn primary small', href: '#/' }, t('sh.public.cta')))),
+    h('main', null, h('div', { class: 'stack' }, kids)));
+  let rep;
+  try { rep = (await api('GET', '/public/reports/' + encodeURIComponent(token))).report; } catch {
+    frame(h('div', { class: 'card empty' }, h('h1', null, t('sh.public.notFound')), h('p', { class: 'muted' }, t('sh.public.notFoundText')), h('a', { class: 'btn primary', href: '#/' }, t('sh.public.cta'))));
+    return;
+  }
+  setLocale(rep.outputLanguage, false);
+  document.title = rep.idea.title + ' · ' + t('app.name');
+  const v = rep.validation;
+  const ideaRows = [['sh.fact.problem', rep.idea.problem], ['sh.fact.customer', rep.idea.targetCustomer], ['sh.fact.revenue', rep.idea.revenueModel], ['sh.fact.market', rep.idea.targetMarket]].filter(([, x]) => x);
+  frame(
+    h('div', { class: 'shared-head' },
+      h('p', { class: 'r-label' }, t('sh.public.label')),
+      h('h1', null, rep.idea.title),
+      h('p', { class: 'lead' }, rep.idea.description),
+      ideaRows.length ? h('dl', { class: 'idea-facts' }, ideaRows.map(([k, x]) => [h('dt', null, t(k)), h('dd', null, x)])) : null,
+      h('p', { class: 'muted small' }, t('sh.public.date', { date: fmtDay(rep.completedAt) }))),
+    rep.sample ? alertBox('warn', t('sh.public.sample')) : null,
+    v.checksTotal || v.surveyAnswers || v.notes ? h('div', { class: 'card tested' },
+      h('div', null, h('h2', null, t('sh.public.tested')),
+        h('p', { class: 'muted' }, [
+          t('val.progress', { done: v.checksDone, total: v.checksTotal }),
+          v.surveyAnswers ? (v.surveyAnswers === 1 ? t('sv.count1') : t('sv.count', { n: v.surveyAnswers })) : null,
+          v.notes ? (v.notes === 1 ? t('val.noteCount1') : t('val.noteCount', { n: v.notes })) : null,
+          rep.evidenceUsed ? t('sh.public.updated') : null,
+        ].filter(Boolean).join(' · '))),
+      v.checksTotal ? h('div', { class: 'val-progress' }, bar((v.checksDone / v.checksTotal) * 100)) : null) : null,
+    reportSections(rep.result),
+    h('div', { class: 'card shared-cta' }, h('div', null, h('h2', null, t('sh.public.ctaTitle')), h('p', { class: 'muted' }, t('sh.public.ctaText'))),
+      h('a', { class: 'btn primary large', href: '#/' }, t('sh.public.cta'))));
+}
 
 // ---------- public home page ----------
 /** Home hero: type the idea first; it is kept through sign-up and filled in on the new-idea page. */
@@ -763,6 +848,8 @@ async function render() {
   clearTimeout(state.pollTimer);
   const hash = location.hash || '#/';
   try {
+    const report = /^#\/r\/([\w-]+)$/.exec(hash);
+    if (report) return await sharedReportView(report[1]);
     const survey = /^#\/s\/([\w-]+)$/.exec(hash);
     if (survey) return await publicSurveyView(survey[1]);
     const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);

@@ -29,6 +29,7 @@ Last updated: 2026-12-01 (accounts, usage numbers and hosting preparation; still
 | Password reset, password change | Implemented, **tested** (API tests and a Chrome run with the log mailer) | Real email delivery (Resend) tested against a fake HTTP client only; needs a verified sending domain |
 | Account deletion, data download | Implemented, **tested** (API tests and a Chrome run) | |
 | Survey link (public answer page, anonymous answers, answers as evidence) | Implemented, **tested** (API tests and a Chrome run: desktop founder, phone respondent) | How the real model weighs survey answers is unverified |
+| Shared report links (read-only, counts-only validation progress, view count, turn off) | Implemented, **tested** (API tests and a Chrome run: owner desktop, visitor desktop and phone) | |
 | Usage numbers (`npm run stats`) | Implemented, **tested** | Retention counts start from 2026-12-01 (daily activity rows did not exist before) |
 | Hosting | **Prepared, not deployed** | `Dockerfile` not built (no Docker on the development machine); production mode checked locally. Provider not chosen |
 | Business-level isolation | Partially implemented | Ideas and analyses are isolated between users; there is no "business" entity yet |
@@ -39,6 +40,7 @@ Last updated: 2026-12-01 (accounts, usage numbers and hosting preparation; still
 | Payments, subscriptions | Not implemented | Intentionally postponed |
 
 ## Automated checks (run on 2026-11-20 in the build environment)
+- 2026-12-01 (shared reports): `npm test` **57 of 57 passed**; type-check passed; in Chrome: share panel, create and copy link, visitor view on desktop and phone without notes or email, counts-only progress, view count, turn off. Migration 4 applied to the local development database (backup taken first).
 - 2026-12-01 (survey link): `npm test` **56 of 56 passed**; type-check passed; in Chrome: create link with pre-filled questions, copy, WhatsApp link, three anonymous answers from a phone, empty form refused, answers grouped under the check, close and reopen, update the analysis with the answers, unknown link. Migration 3 applied to the local development database (backup taken first).
 - 2026-12-01 (accounts and hosting preparation): `npm test` **55 of 55 passed**; type-check passed; in Chrome: change password, data download, forgot → emailed link → reset → signed in, used link refused, delete account, Turkish at phone width; the validation journey re-run with no console errors. Production mode refused to start without `APP_SECRET` and with the log mailer, and set `Secure` cookies.
 - 2026-11-30 (validation tracker): `npm test` **47 of 47 passed**; type-check passed; the full journey (analyse → checklist → evidence → outcome → update → score changes → dashboard progress) passed in Chrome with no console errors. Migration 2 was applied to the local development database (backup taken first).
