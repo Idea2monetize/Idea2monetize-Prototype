@@ -39,6 +39,11 @@ Each analysis ends with the riskiest questions, each with a way to test it (who 
 
 **Survey link**: any check can become a public link (questions pre-filled from the interview script, editable). People answer on their phone without an account, anonymously; answers appear under the check and count as evidence for the update. Copy the link or share it on WhatsApp; close it any time.
 
+**Landing-page test**: a check with the method "landing page" (or **+ Landing-page test** under the checklist) gets a one-page site at `#/l/<token>`. Visits and presses of the button are counted (not your own); after pressing, visitors learn the product is not ready yet and can leave an email after ticking a consent box. The numbers (never the emails) count as evidence for the update.
+
+### Next steps and market watch
+**First-customers plan**: in the idea workspace, one free plan per finished analysis (AI task `customer-plan`). **Costs and profit**: the founder's guesses, saved per idea; the projection is computed by `public/calc.js`. **Weekly market watch**: one idea per account; the first summary comes right away, then weekly (AI task `market-watch`, one web-search call). The server checks for due watches every `WATCH_CHECK_MINUTES` (default 60); the summary is also emailed.
+
 ### Accounts
 **Forgot password?** on the sign-in page emails a link that works once, for 60 minutes. Locally (`MAIL_PROVIDER=log`) the email is printed in the terminal where `npm start` runs instead of being sent. Under **Account**: change password, download all your data (JSON), delete the account with everything in it.
 
@@ -50,7 +55,7 @@ See [docs/DEPLOY.md](DEPLOY.md): a `Dockerfile`, the settings a server needs, an
 
 ## Tests
 ```bash
-npm test                     # 57 unit and API tests, no network needed, never calls a real AI provider
+npm test                     # 65 unit and API tests, no network needed, never calls a real AI provider
 node tests/e2e/smoke.cjs     # optional browser test (needs Playwright; see the file header)
 ```
 
@@ -66,14 +71,16 @@ src/
     identity/           sign-up, sign-in, sessions, password reset and change (prototype; to be replaced by managed auth)
     account/            download all of a user's data, delete the account
     mail/               outgoing email: "log" (prints, local) or "resend"
-    validation/         checks, evidence and survey links (the validation tracker)
+    validation/         checks, evidence, survey links and landing pages (the validation tracker)
+    watch/              weekly market watch (scheduled web search + email)
+    nextsteps/          first-customers plan and the saved calculator numbers
     sharing/            read-only report links
     ideas/              create, read, update, delete ideas (always scoped to the owner)
     analysis/           prompt, result schema + validation, job runner
     ai/                 gateway + provider adapters (mock, anthropic): the only code that talks to AI
     usage/              monthly credits, global token limit, usage log
     i18n/               supported languages
-public/                 the web UI (plain JavaScript) and translation files (locales/*.json)
+public/                 the web UI (plain JavaScript), calc.js (cost/profit math, shared with the tests) and translation files (locales/*.json)
 tests/                  node:test suites
 docs/                   SPEC.md (product), DECISIONS.md, STATUS.md: the source of truth
 scripts/ai-check.ts     safe check of a real AI provider (see docs/STATUS.md)
@@ -84,7 +91,8 @@ Dockerfile              container image for hosting (DEPLOY.md)
 
 ## API (v1, JSON): the same one a mobile app will use
 `POST /api/v1/auth/register|login|logout|forgot|reset` · `GET /session` · `GET|PATCH /me` · `POST /me/password` · `GET /me/export` · `POST /me/delete` · `GET|POST /ideas` · `GET|PUT|DELETE /ideas/:id` ·
-`GET|POST|DELETE /analyses/:id/share` · `GET|POST|PATCH /checks/:id/survey` · public: `GET /public/reports/:token`, `GET /public/surveys/:token`, `POST /public/surveys/:token/responses` ·
+`GET|POST|DELETE /analyses/:id/share` · `GET|POST|PATCH /checks/:id/survey` · `GET|POST|PATCH /checks/:id/landing` · `GET|POST|PATCH|DELETE /ideas/:id/watch` · `GET|POST /ideas/:id/customer-plan` · `GET|PUT /ideas/:id/numbers` ·
+public: `GET /public/reports/:token`, `GET /public/surveys/:token`, `POST /public/surveys/:token/responses`, `GET /public/landing/:token`, `POST /public/landing/:token/click|signups` ·
 `POST /ideas/:id/analyses` (returns 202, the analysis runs in the background) · `GET /ideas/:id/analyses` · `GET /analyses/:id` · `GET /usage` · `GET /health`
 
 Auth: HttpOnly cookie for the web UI, or `Authorization: Bearer <token>` for other clients.

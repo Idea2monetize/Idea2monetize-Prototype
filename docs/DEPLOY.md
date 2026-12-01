@@ -6,6 +6,7 @@ Status (2026-12-01): the app is **prepared** for hosting, but has **not been dep
 - **Runs a Docker image** (the `Dockerfile` in this folder), or Node.js 22.18 or newer.
 - **A persistent disk** mounted at `/data`. The database is one SQLite file (`/data/nexora.db`). Without a persistent disk, every restart deletes all accounts and ideas.
 - **HTTPS** on your domain (almost every host does this for you).
+- **Always running.** The weekly market watch runs inside the app. Hosts that put idle apps to sleep delay the summaries until the next request wakes the app; choose a plan that keeps it running.
 - **One instance only.** Rate limits and running analyses live in the process memory, and SQLite is a single file. Two copies of the app would not share them. One small instance is plenty for the first hundreds of users.
 
 Typical options are a container host with volumes (for example Fly.io, Railway or Render) or a small virtual server (for example Hetzner or DigitalOcean). Prices change; check each one's current price page. Expect roughly $5–10 per month at the start, plus the AI cost per analysis.
@@ -22,6 +23,7 @@ Typical options are a container host with volumes (for example Fly.io, Railway o
 | `MAIL_FROM` | `Nexora <no-reply@your-domain.com>`, on a domain verified at Resend |
 | `AI_PROVIDER`, `ANTHROPIC_API_KEY`, `AI_MODEL` | as in `.env.example`, only after `npm run ai:check` and `npm run sample-run` have passed locally |
 | `AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK` | so costs are tracked (see `.env.example`) |
+| `WATCH_CHECK_MINUTES` | optional; how often the app looks for weekly market watches that are due (default 60) |
 
 Secrets go into the host's secret settings, never into git.
 
@@ -34,7 +36,7 @@ The app refuses to start in production when `APP_SECRET` is missing or when `MAI
 4. Register, analyse one idea, use "Forgot password?" and receive the email, download your data, delete the test account.
 5. Set a spending limit in the Anthropic console. `GLOBAL_DAILY_TOKEN_LIMIT` caps tokens per day inside the app as a second guard.
 6. Backups: copy `/data/nexora.db` daily (many hosts offer volume snapshots). While the app runs, copy with `sqlite3 /data/nexora.db ".backup /data/backup.db"` rather than a plain file copy.
-7. A short privacy notice that says what is stored (email, ideas, analyses, notes), that ideas are sent to the AI provider for analysis, and that users can download or delete everything under **Account**. Have it checked for KVKK / GDPR before a public launch.
+7. A short privacy notice that says what is stored (email, ideas, analyses, notes, and emails that landing-page visitors leave for the founder), that ideas are sent to the AI provider for analysis, and that users can download or delete everything under **Account**. Have it checked for KVKK / GDPR before a public launch.
 
 ## Usage numbers
-On the server (or on a copy of the database): `npm run stats`. It prints sign-ups, the funnel (idea → analysis → checks → evidence → update), how many people came back 7 and 30 days after signing up, failed analyses and the AI cost this month. It only counts; it never prints emails or idea text.
+On the server (or on a copy of the database): `npm run stats`. It prints sign-ups, the funnel (idea → analysis → checks → evidence → update), landing pages, market watch and next-steps use, how many people came back 7 and 30 days after signing up, failed analyses and the AI cost this month. It only counts; it never prints emails or idea text.

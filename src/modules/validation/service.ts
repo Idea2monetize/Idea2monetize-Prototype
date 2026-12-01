@@ -3,6 +3,7 @@ import { newId, nowIso, tx } from '../../db/index.ts';
 import { badRequest, notFound, HttpError } from '../../http/errors.ts';
 import type { IdeasService } from '../ideas/service.ts';
 import { surveyForCheck, type Survey } from './surveys.ts';
+import { landingForCheck, type LandingPage } from './landing.ts';
 
 /**
  * Validation tracker: the "questions to validate" of an analysis become checks the founder works through,
@@ -25,12 +26,16 @@ export interface Check {
   createdAt: string; updatedAt: string; completedAt: string | null; evidence: Evidence[];
   /** The shareable survey of this check, with its latest answers (null when none was created). */
   survey: Survey | null;
+  /** The landing-page test of this check, with its numbers (null when none was created). */
+  landing: LandingPage | null;
 }
 /** What the next analysis receives: one entry per check that has evidence, labelled E1, E2... */
 export interface EvidenceItem {
   id: string; question: string; outcome: string | null; notes: string[];
   /** Anonymous survey answers, grouped by question (the latest SURVEY_ANSWERS_FOR_AI responses, each shortened). */
   survey?: { responses: number; questions: { question: string; answers: string[] }[] };
+  /** Landing-page test numbers (counts only; the emails are never sent to the AI). */
+  landing?: { views: number; clicks: number; signups: number; headline: string; price: string };
 }
 /** How many survey responses (latest first) and how many characters per answer the AI reads. */
 export const SURVEY_ANSWERS_FOR_AI = 40;
@@ -41,9 +46,9 @@ type CheckRow = {
   status: string; outcome: string | null; created_at: string; updated_at: string; completed_at: string | null;
 };
 const parseScript = (s: string): string[] => { try { const v = JSON.parse(s); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; } };
-const toCheck = (r: CheckRow, evidence: Evidence[], survey: Survey | null): Check => ({
+const toCheck = (r: CheckRow, evidence: Evidence[], survey: Survey | null, landing: LandingPage | null): Check => ({
   id: r.id, ideaId: r.idea_id, analysisId: r.analysis_id, question: r.question, method: r.method as Method, action: r.action, script: parseScript(r.script),
-  status: r.status as Check['status'], outcome: r.outcome as Check['outcome'], createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at, evidence, survey,
+  status: r.status as Check['status'], outcome: r.outcome as Check['outcome'], createdAt: r.created_at, updatedAt: r.updated_at, completedAt: r.completed_at, evidence, survey, landing,
 });
 const isOneOf = <T extends readonly string[]>(v: unknown, list: T): v is T[number] => typeof v === 'string' && (list as readonly string[]).includes(v);
 const norm = (q: string) => q.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -60,7 +65,7 @@ export class ValidationService {
     const rows = this.db.prepare('SELECT * FROM checks WHERE idea_id = ? AND user_id = ? ORDER BY position').all(ideaId, userId) as CheckRow[];
     const ev = this.db.prepare('SELECT e.id, e.check_id, e.note, e.created_at FROM evidence e JOIN checks c ON c.id = e.check_id WHERE c.idea_id = ? AND e.user_id = ? ORDER BY e.created_at')
       .all(ideaId, userId) as { id: string; check_id: string; note: string; created_at: string }[];
-    return rows.map((r) => toCheck(r, ev.filter((e) => e.check_id === r.id).map((e) => ({ id: e.id, note: e.note, createdAt: e.created_at })), surveyForCheck(this.db, r.id)));
+    return rows.map((r) => toCheck(r, ev.filter((e) => e.check_id === r.id).map((e) => ({ id: e.id, note: e.note, createdAt: e.created_at })), surveyForCheck(this.db, r.id), landingForCheck(this.db, r.id, 20)));
   }
 
   /** A check of the user's, on an idea that is still visible; 404 otherwise. */
@@ -156,10 +161,10 @@ export class ValidationService {
     return this.getOne(userId, e.check_id);
   }
 
-  /** Evidence for the next analysis: checks that are not dropped and have notes or survey answers, numbered E1, E2... */
+  /** Evidence for the next analysis: checks that are not dropped and have notes, survey answers or landing-page visits, numbered E1, E2... */
   evidenceForAnalysis(userId: string, ideaId: string): EvidenceItem[] {
     return this.list(userId, ideaId)
-      .filter((c) => c.status !== 'dropped' && (c.evidence.length > 0 || (c.survey?.responseCount ?? 0) > 0))
+      .filter((c) => c.status !== 'dropped' && (c.evidence.length > 0 || (c.survey?.responseCount ?? 0) > 0 || (c.landing?.views ?? 0) > 0))
       .map((c, i) => {
         const item: EvidenceItem = { id: `E${i + 1}`, question: c.question, outcome: c.outcome, notes: c.evidence.map((e) => e.note) };
         if (c.survey && c.survey.responseCount > 0) {
@@ -169,6 +174,10 @@ export class ValidationService {
             responses: c.survey.responseCount,
             questions: latest.questions.map((q, qi) => ({ question: q, answers: latest.responses.map((r) => short(r.answers[qi] ?? '')).filter(Boolean) })),
           };
+        }
+        if (c.landing && c.landing.views > 0) {
+          const l = c.landing;
+          item.landing = { views: l.views, clicks: l.clicks, signups: l.signupCount, headline: l.content.headline, price: l.content.price };
         }
         return item;
       });

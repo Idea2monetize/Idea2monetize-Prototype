@@ -1,5 +1,6 @@
 // Web UI for the prototype. Talks to the same /api/v1 JSON API a future mobile app will use.
 // Safety rule: user and AI text is only ever inserted with textContent (via h()), never as HTML.
+import { project, CURRENCIES, DEFAULT_INPUTS } from './calc.js';
 
 const LOCALES = ['en', 'tr'];
 const state = { user: null, locale: 'en', catalogs: {}, usage: null, pollTimer: null };
@@ -416,7 +417,9 @@ async function workspaceView(id) {
       h('div', { class: 'card' }, h('h2', null, t('ws.run')), err,
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
         h('p', { class: 'muted' }, usage.creditsRemaining > 0 ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits')), runBtn)),
-    validationCard(id, analyses.some((a) => a.status === 'completed')),
+    validationCard(id, analyses.some((a) => a.status === 'completed'), idea),
+    nextStepsCard(id, analyses.some((a) => a.status === 'completed')),
+    watchCard(id),
     h('div', { class: 'card' }, h('h2', null, t('ws.history')), history)), 'dash');
   // coming from "Start testing these" on an analysis: jump to the checklist
   let jump = false;
@@ -430,7 +433,7 @@ const CHECK_KIND = { todo: 'neutral', doing: 'warn', done: 'ok', dropped: 'neutr
 const OUTCOME_KIND = { supports: 'ok', contradicts: 'bad', mixed: 'warn' };
 
 /** Self-contained card: it re-draws itself after every change and keeps open rows open. */
-function validationCard(ideaId, hasAnalysis) {
+function validationCard(ideaId, hasAnalysis, idea) {
   const root = h('div', { class: 'card validation', id: 'validate' });
   const open = new Set();
   let first = true;
@@ -453,11 +456,13 @@ function validationCard(ideaId, hasAnalysis) {
         h('span', { class: 'q' }, c.question),
         c.outcome ? h('span', { class: 'badge ' + OUTCOME_KIND[c.outcome] }, t('val.outcome.' + c.outcome)) : null,
         c.evidence.length ? h('span', { class: 'count muted' }, (c.evidence.length === 1 ? t('val.noteCount1') : t('val.noteCount', { n: c.evidence.length }))) : null,
-        c.survey?.responseCount ? h('span', { class: 'count muted' }, c.survey.responseCount === 1 ? t('sv.count1') : t('sv.count', { n: c.survey.responseCount })) : null),
+          c.survey?.responseCount ? h('span', { class: 'count muted' }, c.survey.responseCount === 1 ? t('sv.count1') : t('sv.count', { n: c.survey.responseCount })) : null,
+        c.landing?.views ? h('span', { class: 'count muted' }, t('lp.count', { v: c.landing.views, e: c.landing.signupCount })) : null),
       h('div', { class: 'check-body' },
         c.action || c.method !== 'other' ? h('p', { class: 'how' }, h('strong', null, t('val.method.' + c.method)), c.action ? ' · ' + c.action : '') : null,
         c.script.length ? h('div', { class: 'script' }, h('p', { class: 'r-label' }, t('val.script')), h('ol', null, c.script.map((q) => h('li', null, q)))) : null,
-        c.survey ? surveyBox(c, act) : c.status !== 'dropped' ? newSurveyBox(c, act) : null,
+        c.landing ? landingBox(c, act) : c.method === 'landing_page' && c.status !== 'dropped' ? newLandingBox(c, act, idea) : null,
+        c.survey ? surveyBox(c, act) : c.status !== 'dropped' && c.method !== 'landing_page' ? newSurveyBox(c, act) : null,
         h('p', { class: 'r-label' }, t('val.notesTitle')),
         c.evidence.length ? h('ul', { class: 'notes' }, c.evidence.map((e) => h('li', null,
           h('span', null, e.note), h('span', { class: 'muted' }, fmtDate(e.createdAt)),
@@ -496,6 +501,13 @@ function validationCard(ideaId, hasAnalysis) {
       h('div', { class: 'checks' }, checks.map(checkRow)),
       h('form', { class: 'add-own', onsubmit: (e) => { e.preventDefault(); if (own.value.trim()) act(() => api('POST', `/ideas/${ideaId}/checks`, { question: own.value })); } },
         own, h('button', { type: 'submit' }, t('val.addOwn'))),
+      checks.some((c) => c.method === 'landing_page') ? null : h('div', { class: 'lp-offer' },
+        h('div', null, h('strong', null, t('lp.offer.title')), h('p', { class: 'muted' }, t('lp.offer.text'))),
+        h('button', { type: 'button', onclick: () => act(async () => {
+          const r = await api('POST', `/ideas/${ideaId}/checks`, { question: t('lp.defaultQuestion'), method: 'landing_page' });
+          const lc = r.checks.find((c) => c.method === 'landing_page');
+          if (lc) open.add(lc.id);
+        }) }, t('lp.offer.button'))),
       updateBox);
   }
 
@@ -604,6 +616,333 @@ async function publicSurveyView(token) {
   h('button', { class: 'primary block', type: 'submit' }, t('sv.public.send')),
   h('p', { class: 'ps-note muted' }, t('sv.public.privacy')));
   frame(h('h1', null, t('sv.public.title')), h('p', { class: 'ps-intro' }, s.intro || t('sv.public.intro')), s.intro ? h('p', { class: 'muted small' }, t('sv.public.anonymous')) : null, form);
+}
+
+// ---------- landing-page test ----------
+const landingUrl = (token) => `${location.origin}/#/l/${token}`;
+const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '–');
+
+/** The page's text fields; `v` pre-fills them. Returns [form fields, read()] */
+function landingFields(v) {
+  const headline = h('input', { type: 'text', maxlength: 120, value: v.headline || '', 'aria-label': t('lp.f.headline') });
+  const sub = h('textarea', { class: 'small', rows: 2, maxlength: 300, 'aria-label': t('lp.f.sub') });
+  sub.value = v.subheadline || '';
+  const benefits = h('textarea', { class: 'small', rows: 3, maxlength: 900, placeholder: t('lp.f.benefitsPh'), 'aria-label': t('lp.f.benefits') });
+  benefits.value = (v.benefits || []).join('\n');
+  const cta = h('input', { type: 'text', maxlength: 40, value: v.cta || t('lp.ctaDefault'), 'aria-label': t('lp.f.cta') });
+  const price = h('input', { type: 'text', maxlength: 60, value: v.price || '', placeholder: t('lp.f.pricePh'), 'aria-label': t('lp.f.price') });
+  const field = (label, el, help) => h('div', { class: 'field' }, h('label', { class: 'r-label' }, label), el, help ? h('div', { class: 'help' }, help) : null);
+  const fields = [
+    field(t('lp.f.headline'), headline), field(t('lp.f.sub'), sub), field(t('lp.f.benefits'), benefits, t('lp.f.benefitsHelp')),
+    h('div', { class: 'grid cols-2 tight' }, field(t('lp.f.cta'), cta), field(t('lp.f.price'), price, t('lp.f.priceHelp'))),
+  ];
+  const read = () => ({ headline: headline.value, subheadline: sub.value, benefits: benefits.value.split('\n').map((x) => x.trim()).filter(Boolean), cta: cta.value, price: price.value });
+  return [fields, read];
+}
+
+function newLandingBox(c, act, idea) {
+  const [fields, read] = landingFields({ headline: idea.title, subheadline: (idea.problem || idea.description || '').slice(0, 300) });
+  return h('div', { class: 'survey-new lp-new' },
+    h('div', { class: 'survey-new-head' }, h('h4', null, t('lp.new.title')), h('p', { class: 'muted' }, t('lp.new.text'))),
+    h('form', { onsubmit: (e) => { e.preventDefault(); act(() => api('POST', `/checks/${c.id}/landing`, { ...read(), language: state.locale })); } },
+      fields, h('button', { class: 'primary', type: 'submit' }, t('lp.new.create'))));
+}
+
+function landingBox(c, act) {
+  const p = c.landing;
+  const url = landingUrl(p.token);
+  const closed = p.status === 'closed';
+  const input = h('input', { type: 'text', readonly: true, value: url, 'aria-label': t('lp.link'), onfocus: (e) => e.target.select() });
+  const copy = h('button', { type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(url); copy.textContent = t('sv.copied'); } catch { input.select(); }
+    setTimeout(() => { copy.textContent = t('sv.copy'); }, 2000);
+  } }, t('sv.copy'));
+  const tile = (n, label, sub) => h('div', { class: 'lp-stat' }, h('span', { class: 'n' }, String(n)), h('span', { class: 'l' }, label), sub ? h('span', { class: 'muted s' }, sub) : null);
+  const emails = h('div', { class: 'lp-emails' });
+  const drawEmails = (page) => {
+    if (!page.signupCount) { emails.replaceChildren(h('p', { class: 'muted' }, t('lp.noEmails'))); return; }
+    const copyAll = h('button', { type: 'button', class: 'ghost tiny', onclick: async () => {
+      const all = (await api('GET', `/checks/${c.id}/landing`)).landing.signups.map((s) => s.email).join(', ');
+      try { await navigator.clipboard.writeText(all); copyAll.textContent = t('sv.copied'); } catch { /* clipboard blocked */ }
+    } }, t('lp.copyEmails'));
+    emails.replaceChildren(...[h('ul', null, page.signups.map((s) => h('li', null, h('span', null, s.email), h('span', { class: 'muted' }, fmtDate(s.createdAt))))),
+      page.signups.length < page.signupCount
+        ? h('button', { type: 'button', class: 'ghost tiny', onclick: async () => drawEmails((await api('GET', `/checks/${c.id}/landing`)).landing) }, t('sv.showAll', { n: page.signupCount }))
+        : null,
+      copyAll].filter(Boolean));
+  };
+  drawEmails(p);
+  const [fields, read] = landingFields(p.content);
+  const edit = h('details', { class: 'lp-edit' }, h('summary', null, t('lp.edit')),
+    h('form', { onsubmit: (e) => { e.preventDefault(); act(() => api('PATCH', `/checks/${c.id}/landing`, read())); } }, fields, h('button', { type: 'submit' }, t('lp.save'))));
+  return h('div', { class: 'survey lp' + (closed ? ' closed' : '') },
+    h('div', { class: 'survey-top' }, h('h4', null, t('lp.title')), h('span', { class: 'badge ' + (closed ? 'neutral' : 'ok') }, t(closed ? 'lp.closed' : 'lp.open'))),
+    h('div', { class: 'lp-stats' },
+      tile(p.views, t('lp.visits')),
+      tile(p.clicks, t('lp.clicks'), t('lp.ofVisits', { pct: pct(p.clicks, p.views) })),
+      tile(p.signupCount, t('lp.emails'), t('lp.ofVisits', { pct: pct(p.signupCount, p.views) }))),
+    p.views > 0 && p.views < 100 ? h('p', { class: 'help' }, t('lp.small')) : null,
+    closed ? null : h('div', { class: 'share-row' }, input, copy,
+      h('a', { class: 'btn', href: 'https://wa.me/?text=' + encodeURIComponent(t('lp.shareText') + ' ' + url), target: '_blank', rel: 'noopener noreferrer' }, t('sv.whatsapp'))),
+    closed ? null : h('p', { class: 'help' }, t('lp.shareHelp')),
+    h('p', { class: 'r-label' }, t('lp.emailsTitle')), emails,
+    edit,
+    h('div', { class: 'check-foot split' },
+      h('a', { class: 'small-link', href: '#/l/' + p.token, target: '_blank', rel: 'noopener' }, t('lp.preview')),
+      h('button', { type: 'button', class: 'ghost tiny', onclick: () => act(() => api('PATCH', `/checks/${c.id}/landing`, { status: closed ? 'open' : 'closed' })) }, t(closed ? 'sv.reopen' : 'lp.close'))));
+}
+
+/** The public landing page (#/l/<token>). After the button, it says honestly that the product is not ready yet. */
+async function publicLandingView(token) {
+  const root = document.getElementById('app');
+  const frame = (...kids) => root.replaceChildren(h('div', { class: 'lpp' }, h('main', { class: 'lpp-main' }, kids),
+    h('p', { class: 'ps-foot' }, h('a', { href: '#/' }, h('img', { src: '/logo-96.png', alt: '', width: 18, height: 18 }), t('lp.public.madeWith')))));
+  let pg;
+  const path = '/public/landing/' + encodeURIComponent(token);
+  try { pg = (await api('GET', path)).page; } catch {
+    frame(h('div', { class: 'ps-card' }, h('h1', null, t('lp.public.notFound')), h('p', { class: 'muted' }, t('lp.public.notFoundText'))));
+    return;
+  }
+  setLocale(pg.language, false);
+  const c = pg.content;
+  document.title = c.headline;
+  if (!pg.open) { frame(h('div', { class: 'ps-card' }, h('h1', null, t('lp.public.closed')), h('p', { class: 'muted' }, t('lp.public.closedText')))); return; }
+  const action = h('div', { class: 'lpp-action' });
+  const err = h('div');
+  const showForm = () => {
+    const email = h('input', { type: 'email', id: 'lp-email', required: true, maxlength: 254, autocomplete: 'email', placeholder: t('lp.public.emailPh') });
+    const consent = h('input', { type: 'checkbox', id: 'lp-consent' });
+    const trap = h('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', 'aria-hidden': 'true', class: 'ps-trap' });
+    const form = h('form', { class: 'lpp-form', onsubmit: async (e) => {
+      e.preventDefault();
+      err.replaceChildren();
+      if (!consent.checked) { err.append(alertBox('error', t('err.consent_required'))); return; }
+      const btn = form.querySelector('button');
+      btn.disabled = true;
+      try {
+        await api('POST', path + '/signups', { email: email.value, consent: true, website: trap.value });
+        action.replaceChildren(h('div', { class: 'lpp-done', role: 'status' }, h('h2', null, t('lp.public.thanks')), h('p', null, t('lp.public.thanksText'))));
+      } catch (ex) { btn.disabled = false; err.append(alertBox('error', errText(ex))); }
+    } },
+    h('label', { for: 'lp-email', class: 'r-label' }, t('lp.public.emailLabel')),
+    h('div', { class: 'lpp-row' }, email, h('button', { class: 'primary', type: 'submit' }, t('lp.public.notify'))),
+    h('label', { class: 'lpp-consent' }, consent, h('span', null, t('lp.public.consent'))),
+    trap, err);
+    action.replaceChildren(h('div', { class: 'lpp-notice', role: 'status' }, h('h2', null, t('lp.public.soon')), h('p', null, t('lp.public.soonText'))), form);
+    email.focus();
+  };
+  action.append(h('button', { class: 'primary lpp-cta', onclick: async () => {
+    try { await api('POST', path + '/click'); } catch { /* the form still works */ }
+    showForm();
+  } }, c.cta), c.price ? h('p', { class: 'lpp-price' }, c.price) : null);
+  frame(h('section', { class: 'lpp-hero' },
+    h('h1', null, c.headline),
+    c.subheadline ? h('p', { class: 'lpp-sub' }, c.subheadline) : null,
+    c.benefits.length ? h('ul', { class: 'lpp-benefits' }, c.benefits.map((b) => h('li', null, b))) : null,
+    action,
+    h('p', { class: 'lpp-test muted' }, t('lp.public.testNote'))));
+}
+
+// ---------- weekly market watch (idea workspace) ----------
+function watchReport(r, open) {
+  const sources = Object.fromEntries((r.result?.sources || []).map((s) => [s.id, s]));
+  const body = r.status === 'failed'
+    ? h('p', { class: 'muted' }, t('wt.failed'))
+    : h('div', null,
+      r.sample ? alertBox('warn', t('wt.sample')) : null,
+      h('p', { class: 'wt-summary' }, r.result.summary || t('wt.nothing')),
+      r.result.items.length ? h('ul', { class: 'wt-items' }, r.result.items.map((it) => h('li', null, it.text,
+        it.sourceIds.map((id) => { const u = safeUrl(sources[id]?.url); return u ? h('span', { class: 'cite' }, ' ', extLink(u, hostOf(u) || id)) : null; })))) : null);
+  return h('details', { class: 'wt-report', open }, h('summary', null, h('span', null, fmtDay(r.createdAt)),
+    r.status === 'failed' ? h('span', { class: 'badge neutral' }, t('wt.failedBadge')) : h('span', { class: 'muted' }, r.result.items.length === 1 ? t('wt.items1') : t('wt.items', { n: r.result.items.length }))), body);
+}
+
+function watchCard(ideaId) {
+  const root = h('div', { class: 'card watch', id: 'watch' });
+  const err = h('div');
+  let timer = null;
+  const act = async (fn) => {
+    err.replaceChildren();
+    root.classList.add('busy');
+    try { draw(await fn()); } catch (ex) { err.append(alertBox('error', errText(ex))); } finally { root.classList.remove('busy'); }
+  };
+  const load = async () => (await api('GET', `/ideas/${ideaId}/watch`)).watch;
+  function draw(w) {
+    clearTimeout(timer);
+    const head = h('div', { class: 'val-head' }, h('div', null, h('h2', null, t('wt.title')), h('p', { class: 'muted' }, t('wt.intro'))),
+      w.watching ? h('span', { class: 'badge ok' }, t('wt.on')) : null);
+    let controls;
+    if (!w.watching && w.otherIdea) {
+      controls = h('div', { class: 'wt-controls' }, h('p', null, t('wt.other', { title: w.otherIdea.title })),
+        h('button', { onclick: () => act(async () => (await api('POST', `/ideas/${ideaId}/watch`, { switch: true, language: state.locale })).watch) }, t('wt.switch')));
+    } else if (!w.watching) {
+      controls = h('div', { class: 'wt-controls' },
+        h('button', { class: 'primary', onclick: () => act(async () => (await api('POST', `/ideas/${ideaId}/watch`, { language: state.locale })).watch) }, t('wt.turnOn')),
+        h('span', { class: 'muted' }, t('wt.free')));
+    } else {
+      const mail = h('input', { type: 'checkbox', id: 'wt-mail', checked: w.email, onchange: () => act(async () => (await api('PATCH', `/ideas/${ideaId}/watch`, { email: mail.checked })).watch) });
+      controls = h('div', { class: 'wt-controls' },
+        w.running ? h('span', { class: 'wt-running', role: 'status' }, h('span', { class: 'spinner small' }), t('wt.running')) : h('span', { class: 'muted' }, t('wt.next', { date: fmtDay(w.nextRunAt) })),
+        h('label', { class: 'wt-mail' }, mail, t('wt.email')),
+        h('button', { class: 'ghost tiny', onclick: () => act(async () => (await api('DELETE', `/ideas/${ideaId}/watch`)).watch) }, t('wt.turnOff')));
+    }
+    root.replaceChildren(...[head, err, controls,
+      w.reports.length ? h('div', { class: 'wt-reports' }, w.reports.map((r, i) => watchReport(r, i === 0))) : w.watching && !w.running ? h('p', { class: 'muted' }, t('wt.none')) : null].filter(Boolean));
+    if (w.running) timer = setTimeout(async () => { if (root.isConnected) { try { draw(await load()); } catch { /* try again on next visit */ } } }, 2500);
+  }
+  root.append(loading());
+  load().then(draw).catch((ex) => root.replaceChildren(alertBox('error', errText(ex))));
+  return root;
+}
+
+// ---------- next steps: first customers + costs and profit ----------
+function planView(p) {
+  const msgCopy = h('button', { type: 'button', class: 'ghost tiny', onclick: async () => { try { await navigator.clipboard.writeText(p.message); msgCopy.textContent = t('sv.copied'); } catch { /* clipboard blocked */ } } }, t('ns.copyMessage'));
+  return h('div', { class: 'plan' },
+    h('div', { class: 'plan-goal' }, h('p', { class: 'r-label' }, t('ns.goal')), h('p', null, p.goal)),
+    h('p', { class: 'r-label' }, t('ns.channels')),
+    h('ol', { class: 'plan-channels' }, p.channels.map((c) => h('li', null, h('strong', null, c.where), h('p', { class: 'muted' }, c.why), h('p', null, c.how)))),
+    h('div', { class: 'grid cols-2 tight' },
+      h('div', { class: 'plan-box' }, h('div', { class: 'row between' }, h('p', { class: 'r-label' }, t('ns.message')), msgCopy), h('blockquote', null, p.message)),
+      h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('ns.offer')), h('p', { class: 'plan-price' }, p.offer.price), h('p', { class: 'muted' }, p.offer.why))),
+    h('p', { class: 'r-label' }, t('ns.firstWeek')),
+    h('ol', { class: 'plan-steps' }, p.firstWeek.map((s) => h('li', null, s))),
+    h('p', { class: 'r-label' }, t('ns.warning')),
+    h('ul', { class: 'plan-warn' }, p.warningSigns.map((s) => h('li', null, s))));
+}
+
+function customerPlanSection(ideaId, hasAnalysis) {
+  const root = h('div', { class: 'ns-part' });
+  const err = h('div');
+  let timer = null;
+  const load = async () => draw(await api('GET', `/ideas/${ideaId}/customer-plan`));
+  const start = async () => {
+    err.replaceChildren();
+    try { draw(await api('POST', `/ideas/${ideaId}/customer-plan`)); } catch (ex) { err.append(alertBox('error', errText(ex))); }
+  };
+  function draw(s) {
+    clearTimeout(timer);
+    const head = h('div', null, h('h3', null, t('ns.plan.title')), h('p', { class: 'muted' }, t('ns.plan.text')));
+    let body;
+    if (!hasAnalysis || !s.analysisId) body = h('p', { class: 'muted' }, t('ns.plan.needAnalysis'));
+    else if (!s.plan) {
+      const older = s.olderPlan ? h('button', { type: 'button', class: 'ghost tiny', onclick: async () => {
+        const { plan } = await api('GET', `/ideas/${ideaId}/customer-plan/${s.olderPlan.analysisId}`);
+        older.replaceWith(h('div', null, h('p', { class: 'muted small' }, t('ns.plan.olderNote', { date: fmtDay(s.olderPlan.createdAt) })), planView(plan)));
+      } }, t('ns.plan.older')) : null;
+      body = h('div', null, h('div', { class: 'wt-controls' }, h('button', { class: 'primary', onclick: start }, t('ns.plan.make')), h('span', { class: 'muted' }, t('ns.plan.free'))), older);
+    } else if (s.plan.status === 'running') {
+      body = h('p', { class: 'wt-running', role: 'status' }, h('span', { class: 'spinner small' }), t('ns.plan.running'));
+      timer = setTimeout(() => { if (root.isConnected) load().catch(() => {}); }, 2000);
+    } else if (s.plan.status === 'failed') {
+      body = h('div', null, alertBox('error', t('fail.' + (s.plan.errorCode || 'provider_error'))), h('button', { onclick: start }, t('ns.plan.retry')));
+    } else {
+      body = h('div', null, s.plan.sample ? alertBox('warn', t('ns.plan.sample')) : null, planView(s.plan.result),
+        h('p', { class: 'muted small' }, t('ns.plan.madeOn', { date: fmtDay(s.plan.createdAt) })));
+    }
+    root.replaceChildren(head, err, body);
+  }
+  root.append(loading());
+  load().catch((ex) => root.replaceChildren(alertBox('error', errText(ex))));
+  return root;
+}
+
+const CALC_FIELDS = [['price', 'ns.calc.price', 'ns.calc.priceHelp'], ['unitCost', 'ns.calc.unitCost', 'ns.calc.unitCostHelp'], ['salesFirstMonth', 'ns.calc.sales', null],
+  ['growthPct', 'ns.calc.growth', 'ns.calc.growthHelp'], ['fixedMonthly', 'ns.calc.fixed', 'ns.calc.fixedHelp'], ['startupCost', 'ns.calc.startup', 'ns.calc.startupHelp']];
+
+/** Cash position at the end of each month: one series, bars above/below a zero line, hover/focus tooltip, table view. */
+function cashChart(rows, money) {
+  const W = 600, H = 200, pad = { t: 12, b: 26, l: 8, r: 8 };
+  const vals = rows.map((r) => r.cash);
+  const max = Math.max(0, ...vals), min = Math.min(0, ...vals);
+  const span = max - min || 1;
+  const y = (v) => pad.t + ((max - v) / span) * (H - pad.t - pad.b);
+  const slot = (W - pad.l - pad.r) / rows.length;
+  const bw = Math.max(6, Math.min(28, slot - 8));
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cash-svg', role: 'img', 'aria-label': t('ns.calc.chartLabel') });
+  const tip = h('div', { class: 'chart-tip', hidden: true });
+  const wrap = h('div', { class: 'cash-chart' }, svg, tip);
+  svg.append(el('line', { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: 'zero' }));
+  rows.forEach((r, i) => {
+    const x = pad.l + i * slot + (slot - bw) / 2;
+    const top = Math.min(y(r.cash), y(0)), hgt = Math.max(1, Math.abs(y(r.cash) - y(0)));
+    const rad = Math.min(4, hgt / 2, bw / 2);
+    // 4px rounded data end, square end on the zero line
+    const d = r.cash >= 0
+      ? `M${x},${top + hgt} V${top + rad} Q${x},${top} ${x + rad},${top} H${x + bw - rad} Q${x + bw},${top} ${x + bw},${top + rad} V${top + hgt} Z`
+      : `M${x},${top} V${top + hgt - rad} Q${x},${top + hgt} ${x + rad},${top + hgt} H${x + bw - rad} Q${x + bw},${top + hgt} ${x + bw},${top + hgt - rad} V${top} Z`;
+    svg.append(el('path', { d, class: 'bar-mark' + (r.cash < 0 ? ' neg' : '') }));
+    const hit = el('rect', { x: pad.l + i * slot, y: pad.t, width: slot, height: H - pad.t - pad.b, class: 'hit', tabindex: '0' });
+    const show = () => {
+      tip.hidden = false;
+      tip.replaceChildren(h('strong', null, t('ns.calc.month', { n: r.month })), h('span', null, t('ns.calc.cashAt', { v: money(r.cash) })), h('span', { class: 'muted' }, t('ns.calc.profitIn', { v: money(r.profit) })));
+      tip.style.left = ((pad.l + (i + 0.5) * slot) / W) * 100 + '%';
+    };
+    hit.addEventListener('mouseenter', show); hit.addEventListener('focus', show);
+    hit.addEventListener('mouseleave', () => { tip.hidden = true; }); hit.addEventListener('blur', () => { tip.hidden = true; });
+    svg.append(hit);
+    if (i % 2 === 0 || rows.length <= 8) { const lab = el('text', { x: pad.l + (i + 0.5) * slot, y: H - 8, class: 'axis' }); lab.textContent = String(r.month); svg.append(lab); }
+  });
+  return wrap;
+}
+
+function calculatorSection(ideaId) {
+  const root = h('div', { class: 'ns-part' });
+  const saved = h('span', { class: 'muted small', 'aria-live': 'polite' });
+  let inputs = null, saveTimer = null;
+  const results = h('div');
+  const draw = () => {
+    const p = project(inputs);
+    const money = (v) => new Intl.NumberFormat(state.locale, { style: 'currency', currency: p.inputs.currency, maximumFractionDigits: 0 }).format(v);
+    const tile = (label, value, sub, kind) => h('div', { class: 'lp-stat' + (kind ? ' ' + kind : '') }, h('span', { class: 'l' }, label), h('span', { class: 'n' }, value), sub ? h('span', { class: 'muted s' }, sub) : null);
+    if (!p.inputs.price) { results.replaceChildren(h('p', { class: 'muted' }, t('ns.calc.start'))); return; }
+    results.replaceChildren(
+      h('div', { class: 'lp-stats four' },
+        tile(t('ns.calc.margin'), money(p.marginPerSale), p.marginPct !== null ? t('ns.calc.marginPct', { pct: Math.round(p.marginPct) }) : null, p.marginPerSale <= 0 ? 'bad' : null),
+        tile(t('ns.calc.breakEven'), p.breakEvenSales === null ? '–' : String(p.breakEvenSales), p.breakEvenSales === null ? t(p.marginPerSale <= 0 ? 'ns.calc.loses' : 'ns.calc.noFixed') : t('ns.calc.perMonth')),
+        tile(t('ns.calc.firstProfit'), p.firstProfitMonth ? t('ns.calc.month', { n: p.firstProfitMonth }) : '–', p.firstProfitMonth ? null : t('ns.calc.notIn12')),
+        tile(t('ns.calc.payback'), p.paybackMonth ? t('ns.calc.month', { n: p.paybackMonth }) : '–', p.paybackMonth ? null : t('ns.calc.notIn12'))),
+      h('p', { class: 'r-label chart-title' }, t('ns.calc.chartTitle')),
+      cashChart(p.rows, money),
+      h('details', { class: 'calc-table' }, h('summary', null, t('ns.calc.table')),
+        h('div', { class: 'table-wrap' }, h('table', null,
+          h('thead', null, h('tr', null, ['ns.calc.th.month', 'ns.calc.th.sales', 'ns.calc.th.revenue', 'ns.calc.th.costs', 'ns.calc.th.profit', 'ns.calc.th.cash'].map((k) => h('th', null, t(k))))),
+          h('tbody', null, p.rows.map((r) => h('tr', null, h('td', null, r.month), h('td', null, r.sales), h('td', null, money(r.revenue)), h('td', null, money(r.costs)), h('td', { class: r.profit < 0 ? 'neg' : '' }, money(r.profit)), h('td', { class: r.cash < 0 ? 'neg' : '' }, money(r.cash)))))))),
+      h('p', { class: 'help' }, t('ns.calc.honest')));
+  };
+  const save = () => {
+    clearTimeout(saveTimer);
+    saved.textContent = '';
+    saveTimer = setTimeout(async () => {
+      try { await api('PUT', `/ideas/${ideaId}/numbers`, inputs); saved.textContent = t('ns.calc.saved'); } catch (ex) { saved.textContent = errText(ex); }
+    }, 700);
+  };
+  const form = (v) => {
+    inputs = { ...v };
+    const cur = h('select', { 'aria-label': t('ns.calc.currency'), onchange: () => { inputs.currency = cur.value; draw(); save(); } }, CURRENCIES.map((c) => h('option', { value: c, selected: c === v.currency }, c)));
+    const fields = CALC_FIELDS.map(([k, label, help]) => {
+      const inp = h('input', { type: 'number', inputmode: 'decimal', min: k === 'growthPct' ? -50 : 0, step: 'any', value: v[k] || v[k] === 0 && k === 'growthPct' ? String(v[k]) : '', id: 'calc-' + k,
+        oninput: () => { inputs[k] = inp.value === '' ? 0 : Number(inp.value); draw(); save(); } });
+      return h('div', { class: 'field' }, h('label', { for: 'calc-' + k }, t(label)), inp, help ? h('div', { class: 'help' }, t(help)) : null);
+    });
+    return h('div', { class: 'calc-grid' }, h('div', { class: 'field' }, h('label', null, t('ns.calc.currency')), cur), fields);
+  };
+  root.append(loading());
+  api('GET', `/ideas/${ideaId}/numbers`).then(({ numbers }) => {
+    root.replaceChildren(h('div', { class: 'row between' }, h('div', null, h('h3', null, t('ns.calc.title')), h('p', { class: 'muted' }, t('ns.calc.text'))), saved),
+      form(numbers || { ...DEFAULT_INPUTS, currency: state.locale === 'tr' ? 'TRY' : 'USD' }), results);
+    draw();
+  }).catch((ex) => root.replaceChildren(alertBox('error', errText(ex))));
+  return root;
+}
+
+function nextStepsCard(ideaId, hasAnalysis) {
+  return h('div', { class: 'card next-steps', id: 'next' },
+    h('div', { class: 'val-head' }, h('div', null, h('h2', null, t('ns.title')), h('p', { class: 'muted' }, t('ns.intro')))),
+    customerPlanSection(ideaId, hasAnalysis),
+    calculatorSection(ideaId));
 }
 
 const LABEL_KIND = { verified: 'ok', sourced: 'ok', assumed: 'warn', missing: 'neutral' };
@@ -852,6 +1191,8 @@ async function render() {
     if (report) return await sharedReportView(report[1]);
     const survey = /^#\/s\/([\w-]+)$/.exec(hash);
     if (survey) return await publicSurveyView(survey[1]);
+    const landing = /^#\/l\/([\w-]+)$/.exec(hash);
+    if (landing) return await publicLandingView(landing[1]);
     const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);
     if (reset) return resetView(decodeURIComponent(reset[1]));
     if (!state.user) {

@@ -48,6 +48,12 @@ Every statement is labelled: **Sourced** (linked to a page the search found), **
 
 **5. Share the report.** One click makes a read-only link for a co-founder, teacher, mentor or investor. They see the analysis and how much you tested it (counts only), never your email, notes or survey answers. You can see how often it was opened and turn the link off at any time.
 
+**6. Test with a landing page.** Make a one-page site for the idea with an "I want this" button. Nexora counts visits and button presses; interested visitors can leave their email (only with their consent), so you know who to contact first.
+
+**7. Next steps.** When the tests look good: a **first-customers plan** (where to find your first 10 customers, what to say, what price to test; free with every analysis) and a **cost and profit calculator** that shows when the idea could pay for itself.
+
+**8. Weekly market watch.** Turn it on for one idea, and every week Nexora searches the web for news about your competitors and market and sends you a short summary with sources.
+
 **Also:** English and Turkish; private workspaces (only you see your ideas); password reset; download all your data or delete your account at any time.
 
 ## Run it
@@ -68,6 +74,7 @@ Without an AI key everything works with an **offline stand-in** that writes plac
 | Idea analysis with web research and sources | Built; tested with the offline stand-in only |
 | Validation checklist, survey links, evidence updates | Built and tested |
 | Shareable read-only reports | Built and tested |
+| Landing-page test, first-customers plan, cost/profit calculator, weekly market watch | Built; AI parts tested with the offline stand-in only |
 | Accounts, password reset, data download and deletion | Built and tested |
 | English and Turkish | Built and tested |
 | Real AI quality and cost | Not measured yet |

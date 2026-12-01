@@ -17,6 +17,15 @@ export function createMockProvider(opts: { delayMs?: number } = {}): AiProvider 
         // answers for `npm run ai:check` so the tool can be tried offline
         text = req.user.includes('numbers from 1 to 200') ? Array.from({ length: 200 }, (_, i) => i + 1).join('\n') : '{"ok":true}';
         if (req.webSearch) extra = { sources: [MOCK_SOURCES[0]], webSearches: 1 };
+      } else if (req.task === 'market-watch') {
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+        text = req.language === 'tr'
+          ? 'ÖZET: Örnek haftalık özet (çevrimdışı mock sağlayıcı, gerçek bir arama yapılmadı).\n- Rakipler hakkında yer tutucu haber. [S1]\n- Pazar hakkında yer tutucu gelişme. [S2]'
+          : 'SUMMARY: Sample weekly summary (offline mock provider, no real search was made).\n- Placeholder news about a competitor. [S1]\n- Placeholder change in the market. [S2]';
+        extra = { sources: MOCK_SOURCES.map((s) => ({ ...s })), webSearches: 2 };
+      } else if (req.task === 'customer-plan') {
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+        text = JSON.stringify(samplePlan(req.language === 'tr' ? 'tr' : 'en'));
       } else if (req.webSearch) {
         if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
         text = 'Mock research notes (offline mock provider, no real search was made).\n- Placeholder finding about existing solutions. [S1]\n- Placeholder finding about the target customers. [S2]';
@@ -95,5 +104,19 @@ function sample(title: string, lang: 'en' | 'tr', withSources: boolean, withEvid
     risks: ['business', 'financial', 'technical', 'market'].map((c, i) => ({ category: c, level: ['medium', 'high', 'low', 'medium'][i], description: t.risk, mitigation: t.mit })),
     uncertainties: [...t.unc],
     questions_to_validate: t.q.map((question) => ({ question, method: 'interview', action: t.action, script: [...t.script] })),
+  };
+}
+
+/** Sample first-customers plan in the shape of CUSTOMER_PLAN_JSON_SCHEMA. */
+function samplePlan(lang: 'en' | 'tr') {
+  const tr = lang === 'tr';
+  const p = (n: number) => (tr ? `Yer tutucu ${n} (mock sağlayıcı).` : `Placeholder ${n} (mock provider).`);
+  return {
+    goal: tr ? 'Örnek hedef: 4 hafta içinde 10 kişinin ödeme yapmayı kabul etmesi.' : 'Sample goal: 10 people agree to pay within 4 weeks.',
+    channels: [1, 2, 3].map((n) => ({ where: (tr ? 'Örnek kanal ' : 'Sample channel ') + n, why: p(n), how: p(n) })),
+    message: tr ? 'Merhaba! Örnek ilk mesaj (mock sağlayıcı).' : 'Hi! Sample first message (mock provider).',
+    offer: { price: tr ? 'Örnek fiyat' : 'Sample price', why: p(1) },
+    first_week: [1, 2, 3].map(p),
+    warning_signs: [1, 2].map(p),
   };
 }

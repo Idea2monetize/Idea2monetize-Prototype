@@ -19,7 +19,7 @@ export interface PublicReport {
   /** How many evidence items the analysis was updated with (0 = first analysis). */
   evidenceUsed: number;
   result: AnalysisResult;
-  validation: { checksDone: number; checksTotal: number; surveyAnswers: number; notes: number };
+  validation: { checksDone: number; checksTotal: number; surveyAnswers: number; notes: number; landingSignups: number };
 }
 
 type ShareRow = { id: string; analysis_id: string; user_id: string; token: string; created_at: string; views: number; last_viewed_at: string | null };
@@ -90,6 +90,7 @@ export class SharingService {
         checksTotal: n("SELECT COUNT(*) AS n FROM checks WHERE idea_id = ? AND status != 'dropped'"),
         surveyAnswers: n('SELECT COUNT(*) AS n FROM survey_responses r JOIN surveys s ON s.id = r.survey_id JOIN checks c ON c.id = s.check_id WHERE c.idea_id = ?'),
         notes: n('SELECT COUNT(*) AS n FROM evidence e JOIN checks c ON c.id = e.check_id WHERE c.idea_id = ?'),
+        landingSignups: n('SELECT COUNT(*) AS n FROM landing_signups s JOIN landing_pages p ON p.id = s.page_id JOIN checks c ON c.id = p.check_id WHERE c.idea_id = ?'),
       },
     };
   }

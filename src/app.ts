@@ -17,6 +17,11 @@ import { analysisRoutes } from './modules/analysis/routes.ts';
 import { ValidationService } from './modules/validation/service.ts';
 import { validationRoutes } from './modules/validation/routes.ts';
 import { SurveyService } from './modules/validation/surveys.ts';
+import { LandingService } from './modules/validation/landing.ts';
+import { WatchService } from './modules/watch/service.ts';
+import { watchRoutes } from './modules/watch/routes.ts';
+import { NextStepsService } from './modules/nextsteps/service.ts';
+import { nextStepsRoutes } from './modules/nextsteps/routes.ts';
 import { SharingService } from './modules/sharing/service.ts';
 import { sharingRoutes } from './modules/sharing/routes.ts';
 import { AccountService } from './modules/account/service.ts';
@@ -52,6 +57,7 @@ export function createMailer(cfg: Config): Mailer {
 
 export interface App {
   server: Server; db: Db; cfg: Config; analysis: AnalysisService; usage: UsageService; provider: AiProvider;
+  watch: WatchService; nextSteps: NextStepsService; landing: LandingService;
 }
 
 /** Composition root: the only place where modules are wired together. */
@@ -65,17 +71,23 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
   const validation = new ValidationService(db, ideas);
   const analysis = new AnalysisService(db, cfg, ideas, usage, gateway, validation);
   analysis.recoverInterrupted();
+  const landing = new LandingService(db);
+  const watch = new WatchService(db, cfg, gateway, mailer);
+  const nextSteps = new NextStepsService(db, cfg, gateway, validation);
+  nextSteps.recoverInterrupted();
   const routes = [
     route('GET', '/api/v1/health', false, () => ({ body: { ok: true, aiProvider: provider.name } })),
     ...identityRoutes(identity, cfg.secureCookies),
     ...ideasRoutes(ideas, cfg),
     ...analysisRoutes(analysis, usage),
-    ...validationRoutes(validation, analysis, new SurveyService(db)),
+    ...validationRoutes(validation, analysis, new SurveyService(db), landing),
+    ...watchRoutes(watch),
+    ...nextStepsRoutes(nextSteps),
     ...accountRoutes(account, cfg.secureCookies),
     ...sharingRoutes(new SharingService(db)),
   ];
   const handler = createHandler({ routes, identity, publicDir: join(ROOT, 'public'), maxRequestsPerMinute: cfg.limits.maxRequestsPerMinute, trustProxy: cfg.trustProxy });
-  return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider };
+  return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider, watch, nextSteps, landing };
 }
 
 export { loadConfig };

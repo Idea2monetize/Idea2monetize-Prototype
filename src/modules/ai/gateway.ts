@@ -27,7 +27,7 @@ export const newBudget = (userId: string, analysisId: string, maxOutputTokens: n
 });
 
 /** Which model tier each task runs on. Unknown tasks use "standard". New tasks are added here, not in callers. */
-export const TASK_TIERS: Record<string, Tier> = { analysis: 'standard', research: 'standard' };
+export const TASK_TIERS: Record<string, Tier> = { analysis: 'standard', research: 'standard', 'market-watch': 'standard', 'customer-plan': 'standard' };
 
 /**
  * The only door to AI. Modules ask for a named task and get validated data back; they never see a provider,
@@ -120,9 +120,10 @@ export class AiGateway {
    * Web research: the provider searches the web and returns notes plus the pages it actually found.
    * Notes cite sources as [S1], [S2]... in the order of `sources`.
    */
-  async runResearch(args: { system: string; user: string; language: Locale; maxOutputTokens: number; maxSearches: number; budget: RunBudget }): Promise<{ notes: string; sources: WebSource[] }> {
-    const r = await this.call({ task: 'research', system: args.system, user: args.user, maxOutputTokens: args.maxOutputTokens, language: args.language, webSearch: { maxUses: args.maxSearches } }, args.budget);
-    this.account('research', args.budget, r, 'ok');
+  async runResearch(args: { system: string; user: string; language: Locale; maxOutputTokens: number; maxSearches: number; budget: RunBudget; task?: string }): Promise<{ notes: string; sources: WebSource[] }> {
+    const task = args.task ?? 'research';
+    const r = await this.call({ task, system: args.system, user: args.user, maxOutputTokens: args.maxOutputTokens, language: args.language, webSearch: { maxUses: args.maxSearches } }, args.budget);
+    this.account(task, args.budget, r, 'ok');
     return { notes: r.text, sources: r.sources ?? [] };
   }
 

@@ -140,6 +140,73 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_shares_analysis ON report_shares(analysis_id, revoked_at);
   `,
+  // 5 (2026-12-01, approved by the founder): landing-page test, weekly market watch, first-customers plan, cost/profit numbers.
+  // New tables only. Landing-page visitors leave an email only after ticking a consent box (founder decision).
+  `
+  CREATE TABLE landing_pages (
+    id TEXT PRIMARY KEY,
+    check_id TEXT NOT NULL UNIQUE REFERENCES checks(id) ON DELETE CASCADE, -- one page per check
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,             -- the secret part of the public link
+    language TEXT NOT NULL DEFAULT 'en',
+    content TEXT NOT NULL,                  -- JSON {headline, subheadline, benefits[], cta, price}
+    status TEXT NOT NULL DEFAULT 'open',    -- open | closed
+    views INTEGER NOT NULL DEFAULT 0,       -- visits by people other than the owner
+    clicks INTEGER NOT NULL DEFAULT 0,      -- visitors who pressed the main button
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+  );
+  CREATE TABLE landing_signups (
+    id TEXT PRIMARY KEY,
+    page_id TEXT NOT NULL REFERENCES landing_pages(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,                    -- given with consent; only the page owner sees it
+    consent_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (page_id, email)
+  );
+  CREATE TABLE market_watches (
+    idea_id TEXT PRIMARY KEY REFERENCES ideas(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    language TEXT NOT NULL DEFAULT 'en',
+    email INTEGER NOT NULL DEFAULT 1,       -- 1 = also send the weekly summary by email
+    next_run_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_watches_user ON market_watches(user_id);
+  CREATE INDEX idx_watches_due ON market_watches(next_run_at);
+  CREATE TABLE watch_reports (
+    id TEXT PRIMARY KEY,
+    idea_id TEXT NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,                   -- completed | failed
+    language TEXT NOT NULL,
+    result TEXT,                            -- JSON {summary, items[{text, sourceIds}], sources[{id,url,title}]}
+    error_code TEXT,
+    provider TEXT,
+    cost_estimate REAL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_watch_reports_idea ON watch_reports(idea_id, created_at);
+  CREATE TABLE customer_plans (
+    id TEXT PRIMARY KEY,
+    analysis_id TEXT NOT NULL UNIQUE REFERENCES analyses(id) ON DELETE CASCADE, -- one free plan per analysis
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,                   -- running | completed | failed
+    language TEXT NOT NULL,
+    result TEXT,
+    error_code TEXT,
+    provider TEXT,
+    cost_estimate REAL,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE TABLE idea_numbers (
+    idea_id TEXT PRIMARY KEY REFERENCES ideas(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    inputs TEXT NOT NULL,                   -- JSON: the founder's own assumptions for the cost/profit calculator
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function openDb(path: string): Db {

@@ -31,19 +31,29 @@ export class AccountService {
       evidence: all('SELECT id, check_id, note, created_at FROM evidence WHERE user_id = ? ORDER BY created_at'),
       surveys: all('SELECT id, check_id, language, intro, questions, status, created_at, closed_at FROM surveys WHERE user_id = ? ORDER BY created_at')
         .map((s) => ({ ...s, questions: json(s.questions), responses: (this.db.prepare('SELECT answers, created_at FROM survey_responses WHERE survey_id = ? ORDER BY created_at').all(s.id as string) as Record<string, unknown>[]).map((r) => ({ ...r, answers: json(r.answers) })) })),
+      landingPages: all('SELECT id, check_id, language, content, status, views, clicks, created_at, closed_at FROM landing_pages WHERE user_id = ? ORDER BY created_at')
+        .map((l) => ({ ...l, content: json(l.content), signups: this.db.prepare('SELECT email, consent_at, created_at FROM landing_signups WHERE page_id = ? ORDER BY created_at').all(l.id as string) })),
+      marketWatch: all('SELECT idea_id, language, email, next_run_at, created_at FROM market_watches WHERE user_id = ?'),
+      marketWatchReports: all('SELECT id, idea_id, status, language, result, error_code, created_at FROM watch_reports WHERE user_id = ? ORDER BY created_at')
+        .map((r) => ({ ...r, result: json(r.result) })),
+      customerPlans: all('SELECT id, analysis_id, status, language, result, error_code, created_at, completed_at FROM customer_plans WHERE user_id = ? ORDER BY created_at')
+        .map((r) => ({ ...r, result: json(r.result) })),
+      costProfitNumbers: all('SELECT idea_id, inputs, updated_at FROM idea_numbers WHERE user_id = ?').map((r) => ({ ...r, inputs: json(r.inputs) })),
       sharedLinks: all('SELECT analysis_id, created_at, revoked_at, views, last_viewed_at FROM report_shares WHERE user_id = ? ORDER BY created_at'),
       activity: all('SELECT action, created_at FROM audit_log WHERE user_id = ? ORDER BY created_at'),
     };
   }
 
   /**
-   * Permanently deletes the account and all its data (ideas, analyses, checks, evidence, surveys and their answers, sessions, activity).
+   * Permanently deletes the account and all its data (ideas, analyses, checks, evidence, surveys and their answers, landing pages and their sign-ups, market watch, plans, sessions, activity).
    * AI usage rows are kept for cost accounting, but are no longer linked to the person (user_id becomes "deleted").
    */
   async delete(userId: string, password: unknown): Promise<void> {
     await this.identity.checkPassword(userId, password);
     const running = this.db.prepare("SELECT COUNT(*) AS n FROM analyses WHERE user_id = ? AND status IN ('queued','running')").get(userId) as { n: number };
     if (running.n > 0) throw new HttpError(409, 'analysis_in_progress');
+    const planRunning = this.db.prepare("SELECT COUNT(*) AS n FROM customer_plans WHERE user_id = ? AND status = 'running'").get(userId) as { n: number };
+    if (planRunning.n > 0) throw new HttpError(409, 'analysis_in_progress');
     tx(this.db, () => {
       this.db.prepare("UPDATE usage_events SET user_id = 'deleted' WHERE user_id = ?").run(userId);
       this.db.prepare('DELETE FROM audit_log WHERE user_id = ?').run(userId);

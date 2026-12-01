@@ -30,6 +30,10 @@ Last updated: 2026-12-01 (accounts, usage numbers and hosting preparation; still
 | Account deletion, data download | Implemented, **tested** (API tests and a Chrome run) | |
 | Survey link (public answer page, anonymous answers, answers as evidence) | Implemented, **tested** (API tests and a Chrome run: desktop founder, phone respondent) | How the real model weighs survey answers is unverified |
 | Shared report links (read-only, counts-only validation progress, view count, turn off) | Implemented, **tested** (API tests and a Chrome run: owner desktop, visitor desktop and phone) | |
+| Landing-page test (public one-page site, visit and button counts, emails with consent, numbers as evidence) | Implemented, **tested** (API tests and a Chrome run: owner desktop, visitor desktop and phone) | How the real model weighs the numbers is unverified |
+| Weekly market watch (one idea per account, page + email) | Implemented, **tested with the mock** | Real search quality and cost per run unknown; the email goes out only with a real mailer (`resend`) |
+| First-customers plan (free, one per analysis) | Implemented, **tested with the mock** | Real plan quality unknown |
+| Cost/profit calculator | Implemented, **tested** (math unit tests and a Chrome run) | |
 | Usage numbers (`npm run stats`) | Implemented, **tested** | Retention counts start from 2026-12-01 (daily activity rows did not exist before) |
 | Hosting | **Prepared, not deployed** | `Dockerfile` not built (no Docker on the development machine); production mode checked locally. Provider not chosen |
 | Business-level isolation | Partially implemented | Ideas and analyses are isolated between users; there is no "business" entity yet |
@@ -40,6 +44,7 @@ Last updated: 2026-12-01 (accounts, usage numbers and hosting preparation; still
 | Payments, subscriptions | Not implemented | Intentionally postponed |
 
 ## Automated checks (run on 2026-11-20 in the build environment)
+- 2026-12-01 (landing page, market watch, next steps): `npm test` **65 of 65 passed**; type-check passed; in Chrome: landing-page test made from the checklist, visitor on desktop and phone, consent required, email received, counts shown to the owner; first-customers plan; calculator saved and reloaded with chart tooltip; market watch turned on with a first summary. Phone width has no sideways scroll (the top bar and the outcome buttons were also fixed for phones). Migration 5 applied to the local development database (backup taken first).
 - 2026-12-01 (shared reports): `npm test` **57 of 57 passed**; type-check passed; in Chrome: share panel, create and copy link, visitor view on desktop and phone without notes or email, counts-only progress, view count, turn off. Migration 4 applied to the local development database (backup taken first).
 - 2026-12-01 (survey link): `npm test` **56 of 56 passed**; type-check passed; in Chrome: create link with pre-filled questions, copy, WhatsApp link, three anonymous answers from a phone, empty form refused, answers grouped under the check, close and reopen, update the analysis with the answers, unknown link. Migration 3 applied to the local development database (backup taken first).
 - 2026-12-01 (accounts and hosting preparation): `npm test` **55 of 55 passed**; type-check passed; in Chrome: change password, data download, forgot → emailed link → reset → signed in, used link refused, delete account, Turkish at phone width; the validation journey re-run with no console errors. Production mode refused to start without `APP_SECRET` and with the log mailer, and set `Secure` cookies.
@@ -56,6 +61,7 @@ Last updated: 2026-12-01 (accounts, usage numbers and hosting preparation; still
 - Whether 500,000 tokens per day (`GLOBAL_DAILY_TOKEN_LIMIT`) is sensible now that research reads web pages.
 - Real cost, speed and quality of analyses.
 - Behaviour under real load; PostgreSQL; deployment.
+- The market watch's weekly timing on a real server (it runs inside the app process; a restart simply checks again), and its real cost per run.
 
 ## How to do the first real check (founder runs this; it costs a few cents at most)
 1. In `.env` set `AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=...`, `AI_MODEL=<model name from your console>`. Optionally add the price variables for cost estimates.

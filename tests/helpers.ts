@@ -24,6 +24,8 @@ export async function startApp(env: Record<string, string> = {}, provider?: AiPr
     ...app, base,
     async close() {
       await app.analysis.idle();
+      await app.watch.idle();
+      await app.nextSteps.idle();
       await new Promise<void>((r) => app.server.close(() => r()));
     },
   };
