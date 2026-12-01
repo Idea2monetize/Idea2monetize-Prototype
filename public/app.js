@@ -1,6 +1,7 @@
 // Web UI for the prototype. Talks to the same /api/v1 JSON API a future mobile app will use.
 // Safety rule: user and AI text is only ever inserted with textContent (via h()), never as HTML.
 import { project, CURRENCIES, DEFAULT_INPUTS } from './calc.js';
+import { ICONS } from './icons.js';
 
 const LOCALES = ['en', 'tr'];
 const state = { user: null, locale: 'en', catalogs: {}, usage: null, pollTimer: null };
@@ -73,29 +74,106 @@ function langSelect() {
   return h('select', { class: 'inline', 'aria-label': t('common.language'), onchange: (e) => { setLocale(e.target.value); render(); } },
     LOCALES.map((l) => h('option', { value: l, selected: l === state.locale }, t('lang.' + l))));
 }
+/** A Lucide line icon (decorative: hidden from screen readers; the text next to it carries the meaning). */
+function icon(name, cls = '') {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) el.setAttribute(k, v);
+  el.setAttribute('class', ('ic ' + cls).trim());
+  el.innerHTML = ICONS[name] || ''; // fixed, bundled icon markup only; never user or AI text
+  return el;
+}
+/** Section heading used by every card: tinted icon tile, title, optional sub-text and something on the right. */
+function secHead(iconName, title, sub, tone = 'indigo', right = null) {
+  return h('div', { class: 'sec-hd' },
+    h('span', { class: 'sec-ic ' + tone }, icon(iconName)),
+    h('div', { class: 'sec-hd-text' }, h('h2', null, title), sub ? h('p', null, sub) : null),
+    right ? h('div', { class: 'sec-hd-right' }, right) : null);
+}
+/** Page header: breadcrumb trail, title, sub-text and actions. */
+function pageHead({ crumbs = [], title, sub = null, actions = null, eyebrow = null }) {
+  return h('header', { class: 'pg-head' },
+    crumbs.length ? h('nav', { class: 'crumbs', 'aria-label': t('nav.breadcrumb') }, crumbs.map(([label, href], i) =>
+      [i ? icon('chevron-right', 'crumb-sep') : null, href ? h('a', { href }, label) : h('span', { 'aria-current': 'page' }, label)])) : null,
+    h('div', { class: 'pg-head-row' },
+      h('div', { class: 'pg-head-text' }, eyebrow ? h('span', { class: 'eyebrow' }, eyebrow) : null, h('h1', null, title), sub ? h('p', null, sub) : null),
+      actions ? h('div', { class: 'pg-actions' }, actions) : null));
+}
+const initials = (email) => (email || '?').split('@')[0].replace(/[^a-z0-9]/gi, ' ').trim().split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase() || '?';
+
+/** Credits meter in the sidebar; reads /usage once per page. */
+function creditsCard() {
+  const box = h('div', { class: 'sb-credits' });
+  const draw = (u) => {
+    const pct = u.creditsLimit ? (u.creditsRemaining / u.creditsLimit) * 100 : 0;
+    box.replaceChildren(
+      h('div', { class: 'sb-credits-top' }, icon('coins'), h('span', null, t('sb.credits')), h('strong', { class: 'num' }, `${u.creditsRemaining}/${u.creditsLimit}`)),
+      bar(pct),
+      h('p', null, t('usage.resets', { date: fmtDay(u.resetsAt) })),
+      h('a', { class: 'sb-upgrade', href: '#/pricing' }, icon('sparkles'), t('pro.getMore')));
+  };
+  if (state.usage && state.usageEpoch === state.epoch) draw(state.usage);
+  else api('GET', '/usage').then((r) => { state.usage = r.usage; state.usageEpoch = state.epoch; draw(r.usage); }).catch(() => box.replaceChildren());
+  return box;
+}
+
+function signOut() { return api('POST', '/auth/logout').catch(() => {}).then(() => { state.user = null; location.hash = '#/login'; render(); }); }
+
+function publicTopbar(active) {
+  return h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' }, brand(), h('span', { class: 'spacer' }), langSelect(),
+    active !== 'pricing' ? h('a', { class: 'topbar-link', href: '#/pricing' }, t('nav.pricing')) : null,
+    state.user
+      ? h('a', { class: 'btn primary small', href: '#/' }, icon('layout-dashboard'), t('nav.dashboard'))
+      : [active !== 'login' ? h('a', { class: 'topbar-link', href: '#/login' }, t('auth.login')) : null,
+        active !== 'register' ? h('a', { class: 'btn primary small', href: '#/register' }, t('home.cta.start')) : null]));
+}
+
 function shell(content, active) {
   const root = document.getElementById('app');
   root.replaceChildren();
-  if (!state.user) {
-    root.append(h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' }, brand(), h('span', { class: 'spacer' }), langSelect(),
-      active !== 'pricing' ? h('a', { class: 'topbar-link', href: '#/pricing' }, t('nav.pricing')) : null,
-      active !== 'login' ? h('a', { class: 'topbar-link', href: '#/login' }, t('auth.login')) : null,
-      active !== 'register' ? h('a', { class: 'btn primary small', href: '#/register' }, t('home.cta.start')) : null)),
-      h('main', { class: 'full' }, content));
+  document.body.classList.remove('nav-open');
+  // visitors, and the marketing home page even when signed in, use the simple top bar
+  if (!state.user || active === 'home') {
+    document.body.classList.remove('in-app');
+    root.append(publicTopbar(active), h('main', { class: 'full' }, content));
     return;
   }
-  const link = (href, label, key) => h('a', { href, 'aria-current': active === key ? 'page' : null }, label);
+  document.body.classList.add('in-app');
+  const item = (href, iconName, label, key) => h('a', { class: 'sb-item', href, 'aria-current': active === key ? 'page' : null }, icon(iconName), h('span', null, label));
+  const closeNav = () => document.body.classList.remove('nav-open');
+  const sidebar = h('aside', { class: 'sidebar', id: 'sidebar', 'aria-label': t('nav.main'), onclick: (e) => { if (e.target.closest('a')) closeNav(); } },
+    h('div', { class: 'sb-top' }, brand(), h('button', { type: 'button', class: 'icon-btn sb-close', 'aria-label': t('nav.close'), onclick: closeNav }, icon('x'))),
+    h('nav', { class: 'sb-nav' },
+      h('span', { class: 'sb-label' }, t('sb.workspace')),
+      item('#/', 'layout-dashboard', t('nav.dashboard'), 'dash'),
+      item('#/ideas/new', 'plus', t('nav.newIdea'), 'new'),
+      item('#/battle', 'swords', t('bt.open'), 'battle'),
+      h('span', { class: 'sb-label' }, t('sb.more')),
+      item('#/home', 'house', t('nav.home'), 'home'),
+      item('#/pricing', 'tag', t('nav.pricing'), 'pricing'),
+      item('#/account', 'settings', t('nav.account'), 'account')),
+    h('div', { class: 'sb-bottom' },
+      creditsCard(),
+      h('div', { class: 'sb-user' },
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, initials(state.user.email)),
+        h('div', { class: 'sb-user-text' }, h('strong', null, state.user.email || ''), langSelect()),
+        h('button', { type: 'button', class: 'icon-btn', title: t('nav.logout'), 'aria-label': t('nav.logout'), onclick: signOut }, icon('log-out')))));
   root.append(
-    h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' },
-      brand(),
-      h('nav', { class: 'nav' }, link('#/home', t('nav.home'), 'home'), link('#/', t('nav.dashboard'), 'dash'), link('#/ideas/new', t('nav.newIdea'), 'new'), link('#/account', t('nav.account'), 'account')),
-      langSelect(),
-      h('button', { class: 'ghost', onclick: async () => { await api('POST', '/auth/logout').catch(() => {}); state.user = null; location.hash = '#/login'; render(); } }, t('nav.logout')))),
-    h('main', { class: active === 'home' ? 'full' : null }, content));
+    sidebar,
+    h('div', { class: 'scrim', onclick: closeNav }),
+    h('div', { class: 'app-main' },
+      h('header', { class: 'mobile-bar' },
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('nav.open'), 'aria-controls': 'sidebar', onclick: () => document.body.classList.add('nav-open') }, icon('menu')),
+        brand()),
+      h('main', { class: 'app-content' }, content)));
 }
-const brand = () => h('a', { class: 'brand', href: state.user ? '#/home' : '#/' }, h('img', { class: 'brand-mark', src: '/logo-96.png', alt: '', width: 30, height: 30 }), h('span', { class: 'brand-name' }, t('app.name')));
-const loading = () => h('p', { class: 'muted', role: 'status' }, t('common.loading'));
-const alertBox = (kind, text) => h('div', { class: 'alert ' + kind, role: kind === 'error' ? 'alert' : 'note' }, text);
+const brand = () => h('a', { class: 'brand', href: state.user ? '#/' : '#/' }, h('img', { class: 'brand-mark', src: '/logo-96.png', alt: '', width: 30, height: 30 }), h('span', { class: 'brand-name' }, t('app.name')));
+/** Grey placeholder shapes while a page loads, so the layout does not jump. */
+const loading = () => h('div', { class: 'skeleton', role: 'status', 'aria-label': t('common.loading') },
+  h('div', { class: 'sk sk-title' }), h('div', { class: 'sk sk-sub' }),
+  h('div', { class: 'sk-grid' }, h('div', { class: 'sk sk-card' }), h('div', { class: 'sk sk-card' }), h('div', { class: 'sk sk-card' })),
+  h('div', { class: 'sk sk-block' }));
+const ALERT_ICON = { warn: 'triangle-alert', error: 'triangle-alert', info: 'info', ok: 'circle-check' };
+const alertBox = (kind, text) => h('div', { class: 'alert ' + kind, role: kind === 'error' ? 'alert' : 'note' }, icon(ALERT_ICON[kind] || 'info', 'alert-ic'), h('div', { class: 'alert-text' }, text));
 
 // ---------- views ----------
 function authView(mode) {
@@ -189,7 +267,7 @@ function resetView(token) {
 
 /** Account: change password, download data, delete the account. */
 function accountView() {
-  const section = (title, text, ...kids) => h('section', { class: 'card acct' }, h('h2', null, title), text ? h('p', { class: 'muted' }, text) : null, kids);
+  const section = (ic, tone, title, text, ...kids) => h('section', { class: 'card acct' }, secHead(ic, title, text, tone), kids);
 
   const pwErr = h('div');
   const cur = h('input', { id: 'cur', type: 'password', autocomplete: 'current-password', required: true });
@@ -231,10 +309,10 @@ function accountView() {
   h('button', { class: 'danger', type: 'submit' }, t('acct.del.button')));
 
   shell(h('div', { class: 'stack narrow' },
-    h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('acct.title')), h('p', { class: 'muted' }, t('acct.signedInAs', { email: state.user.email })))),
-    section(t('acct.pw.title'), null, pwForm),
-    section(t('acct.data.title'), t('acct.data.text'), h('a', { class: 'btn', href: '/api/v1/me/export', download: '' }, t('acct.data.button'))),
-    section(t('acct.del.title'), t('acct.del.text'), delForm)), 'account');
+    pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [t('acct.title')]], title: t('acct.title'), sub: t('acct.signedInAs', { email: state.user.email }) }),
+    section('settings', 'indigo', t('acct.pw.title'), null, pwForm),
+    section('file-text', 'sky', t('acct.data.title'), t('acct.data.text'), h('a', { class: 'btn', href: '/api/v1/me/export', download: '' }, icon('file-text'), t('acct.data.button'))),
+    section('trash-2', 'rose', t('acct.del.title'), t('acct.del.text'), delForm)), 'account');
 }
 
 /** Illustration of a finished analysis (static example, hidden from screen readers). `wide` adds all six scores. */
@@ -294,11 +372,10 @@ async function dashboardView() {
   const list = ideas.ideas;
   let flash = null;
   try { flash = sessionStorage.getItem('nexora.flash'); sessionStorage.removeItem('nexora.flash'); } catch { /* storage unavailable */ }
-  const head = h('div', { class: 'page-head' },
-    h('div', null, h('h1', null, t('dash.title')), h('p', { class: 'muted' }, t('dash.subtitle'))),
-    list.length ? h('div', { class: 'actions' },
-      list.filter((i) => i.latest).length >= 2 ? h('a', { class: 'btn', href: '#/battle' }, t('bt.open')) : null,
-      h('a', { class: 'btn primary', href: '#/ideas/new' }, '+ ' + t('nav.newIdea'))) : null);
+  const head = pageHead({ title: t('dash.title'), sub: t('dash.subtitle'),
+    actions: list.length ? [
+      list.filter((i) => i.latest).length >= 2 ? h('a', { class: 'btn', href: '#/battle' }, icon('swords'), t('bt.open')) : null,
+      h('a', { class: 'btn primary', href: '#/ideas/new' }, icon('plus'), t('nav.newIdea'))] : null });
 
   if (!list.length) {
     const example = (n) => h('button', { type: 'button', class: 'chip', onclick: () => { setDraft(t(`new.ex${n}.text`)); location.hash = '#/ideas/new'; } }, t(`new.ex${n}.label`));
@@ -320,15 +397,17 @@ async function dashboardView() {
   const done = list.reduce((a, i) => a + (i.checksDone || 0), 0);
   const total = list.reduce((a, i) => a + (i.checksTotal || 0), 0);
   const watched = list.find((i) => i.watching);
-  const tile = (label, value, sub, extra) => h('div', { class: 'tile' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value num' }, value), extra || null, sub ? h('div', { class: 'tile-sub' }, sub) : null);
+  const tile = (ic, tone, label, value, sub, extra) => h('div', { class: 'tile' },
+    h('div', { class: 'tile-top' }, h('span', { class: 'tile-label' }, label), h('span', { class: 'sec-ic sm ' + tone }, icon(ic))),
+    h('div', { class: 'tile-value num' }, value), extra || null, sub ? h('div', { class: 'tile-sub' }, sub) : null);
   const tiles = h('div', { class: 'tiles' },
-    tile(t('dash.tile.ideas'), String(list.length), t('dash.tile.analysed', { n: list.filter((i) => i.latest).length })),
-    tile(t('dash.tile.left'), `${u.creditsRemaining}/${u.creditsLimit}`, h('span', null, t('usage.resets', { date: fmtDay(u.resetsAt) }), ' · ', h('a', { href: '#/pricing' }, t('pro.getMore'))), bar(u.creditsLimit ? (u.creditsRemaining / u.creditsLimit) * 100 : 0)),
-    tile(t('dash.tile.tests'), total ? `${done}/${total}` : '–', total ? t('dash.tile.testsSub') : t('dash.tile.testsNone')),
-    tile(t('dash.tile.watch'), watched ? t('dash.tile.on') : t('dash.tile.off'), watched ? watched.title : t('dash.tile.watchNone')));
+    tile('lightbulb', 'indigo', t('dash.tile.ideas'), String(list.length), t('dash.tile.analysed', { n: list.filter((i) => i.latest).length })),
+    tile('coins', 'amber', t('dash.tile.left'), `${u.creditsRemaining}/${u.creditsLimit}`, h('span', null, t('usage.resets', { date: fmtDay(u.resetsAt) }), ' · ', h('a', { href: '#/pricing' }, t('pro.getMore'))), bar(u.creditsLimit ? (u.creditsRemaining / u.creditsLimit) * 100 : 0)),
+    tile('list-checks', 'green', t('dash.tile.tests'), total ? `${done}/${total}` : '–', total ? t('dash.tile.testsSub') : t('dash.tile.testsNone')),
+    tile('radar', 'sky', t('dash.tile.watch'), watched ? t('dash.tile.on') : t('dash.tile.off'), watched ? watched.title : t('dash.tile.watchNone')));
   shell(h('div', { class: 'stack' }, flash ? alertBox('info', t(flash)) : null, head, tiles,
     h('div', { class: 'idea-grid' }, list.map(ideaCard),
-      h('a', { class: 'idea-card add', href: '#/ideas/new' }, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'), h('span', null, t('nav.newIdea'))))), 'dash');
+      h('a', { class: 'idea-card add', href: '#/ideas/new' }, h('span', { class: 'plus' }, icon('plus')), h('span', null, t('nav.newIdea'))))), 'dash');
 }
 
 /** A title from the first sentence of the description, so the user does not have to write one. */
@@ -389,13 +468,12 @@ async function newIdeaView() {
         field('problem', 'idea.problem', { area: true, max: 1000 }),
         field('revenueModel', 'idea.revenueModel', { area: true, max: 1000 }))),
     h('div', { class: 'quick-actions' },
-      h('button', { class: 'primary large-btn', type: 'submit' }, canRun ? t('new.submit') : t('idea.save')),
+      h('button', { class: 'primary large-btn', type: 'submit' }, canRun ? icon('sparkles') : null, canRun ? t('new.submit') : t('idea.save')),
       canRun ? h('button', { type: 'button', class: 'ghost', onclick: () => submit(false) }, t('new.saveOnly')) : null,
       h('span', { class: 'muted' }, canRun ? t('ws.creditNote', { remaining: usage.creditsRemaining }) : t('ws.noCredits'))));
   desc.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
   shell(h('div', { class: 'new-idea' },
-    h('h1', null, t('new.title')),
-    h('p', { class: 'lead' }, t('new.sub')),
+    pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [t('nav.newIdea')]], title: t('new.title'), sub: t('new.sub') }),
     h('div', { class: 'card quick-card' }, form)), 'new');
   desc.focus();
 }
@@ -429,7 +507,7 @@ async function ideaFormView(id) {
     field('revenueModel', 'idea.revenueModel', { area: true }),
     field('targetMarket', 'idea.targetMarket', { max: 200 }),
     h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, t('idea.save')), h('a', { class: 'btn', href: id ? `#/ideas/${id}` : '#/' }, t('idea.cancel'))));
-  shell(h('div', { class: 'stack' }, h('h1', null, t(id ? 'idea.edit.title' : 'idea.new.title')), h('div', { class: 'card' }, form)), id ? 'dash' : 'new');
+  shell(h('div', { class: 'stack' }, pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [t(id ? 'idea.edit.title' : 'idea.new.title')]], title: t(id ? 'idea.edit.title' : 'idea.new.title') }), h('div', { class: 'card' }, form)), id ? 'dash' : 'new');
 }
 
 const STATUS_KIND = { queued: 'neutral', running: 'warn', completed: 'ok', failed: 'bad' };
@@ -475,7 +553,7 @@ async function workspaceView(id) {
         location.hash = `#/analyses/${r.analysis.id}`;
       } catch (ex) { err.append(alertBox('error', errText(ex))); runBtn.disabled = false; }
     },
-  }, t('ws.run'));
+  }, icon('play'), t('ws.run'));
   const details = h('dl', { class: 'kv' },
     [['idea.description', idea.description], ['idea.problem', idea.problem], ['idea.targetCustomer', idea.targetCustomer], ['idea.revenueModel', idea.revenueModel], ['idea.targetMarket', idea.targetMarket]]
       .filter(([, v]) => v).map(([k, v]) => [h('dt', null, t(k)), h('dd', null, v)]));
@@ -488,41 +566,39 @@ async function workspaceView(id) {
           h('td', null, h('a', { href: `#/analyses/${a.id}` }, t('ws.open'))))))))
     : h('p', { class: 'muted' }, t('ws.noHistory'));
   shell(h('div', { class: 'stack' },
-    h('div', { class: 'row between' }, h('div', null, h('a', { href: '#/' }, '← ' + t('ws.back')), h('h1', null, idea.title), h('p', { class: 'muted' }, t('ws.private'))),
-      h('div', { class: 'row' }, h('a', { class: 'btn', href: `#/ideas/${id}/edit` }, t('ws.edit')),
+    pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [idea.title]], title: idea.title, sub: h('span', { class: 'priv' }, icon('eye'), t('ws.private')),
+      actions: [h('a', { class: 'btn', href: `#/ideas/${id}/edit` }, icon('pencil'), t('ws.edit')),
         h('button', { class: 'danger', onclick: async () => {
           if (!confirm(t('ws.deleteConfirm'))) return;
           err.replaceChildren();
           try { await api('DELETE', '/ideas/' + id); location.hash = '#/'; } catch (ex) { err.append(alertBox('error', errText(ex))); }
-        } }, t('ws.delete')))),
+        } }, icon('trash-2'), t('ws.delete'))] }),
     journey(sum, analyses),
     L ? h('div', { class: 'ws-top' },
       h('div', { class: 'card latest' },
-        h('div', { class: 'row between' }, h('h2', null, t('ws.latest')), h('span', { class: 'muted' }, fmtDate(L.createdAt))),
+        secHead('gauge', t('ws.latest'), fmtDate(L.createdAt), 'indigo'),
         h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[L.grade] }, t('grade.' + L.grade)),
           L.confidence ? h('span', { class: 'muted' }, t('an.confidence', { level: t('conf.' + L.confidence) })) : null),
         h('div', { class: 'latest-body' },
           h('div', { class: 'ic-avg' }, h('span', { class: 'big num' }, L.average.toFixed(1)), h('span', { class: 'of' }, t('dash.avgOf'))),
           scoreMini(L.scores)),
         L.summary ? h('p', { class: 'latest-sum' }, L.summary) : null,
-        h('a', { class: 'btn primary', href: `#/analyses/${L.analysisId}` }, t('ws.openReport'))),
+        h('a', { class: 'btn primary', href: `#/analyses/${L.analysisId}` }, icon('file-text'), t('ws.openReport'), icon('arrow-right'))),
       h('div', { class: 'ws-side' },
-        h('div', { class: 'card' }, h('h2', null, t('ws.runAgain')), err,
-          h('p', { class: 'muted' }, t('ws.runAgainText')),
+        h('div', { class: 'card' }, secHead('refresh-cw', t('ws.runAgain'), t('ws.runAgainText'), 'sky'), err,
           h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
           h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn),
-        h('details', { class: 'card details-card' }, h('summary', null, h('h2', null, t('ws.details'))), details)))
+        h('details', { class: 'card details-card' }, h('summary', null, secHead('lightbulb', t('ws.details'), null, 'amber')), details)))
     : h('div', { class: 'grid cols-2' },
-      h('div', { class: 'card' }, h('h2', null, t('ws.details')), details),
-      h('div', { class: 'card run-first' }, h('h2', null, t('ws.run')), err,
-        h('p', { class: 'muted' }, t('ws.runFirstText')),
+      h('div', { class: 'card' }, secHead('lightbulb', t('ws.details'), null, 'amber'), details),
+      h('div', { class: 'card run-first' }, secHead('sparkles', t('ws.run'), t('ws.runFirstText'), 'indigo'), err,
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
         h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn)),
     stressCard(id, idea, L, usage),
     validationCard(id, analyses.some((a) => a.status === 'completed'), idea),
     nextStepsCard(id, analyses.some((a) => a.status === 'completed')),
     watchCard(id),
-    h('div', { class: 'card' }, h('h2', null, t('ws.history')), history)), 'dash');
+    h('div', { class: 'card' }, secHead('clock', t('ws.history'), null, 'slate'), history)), 'dash');
   // coming from "Start testing these" on an analysis: jump to the checklist
   let jump = false;
   try { jump = !!sessionStorage.getItem('nexora.scrollValidate'); sessionStorage.removeItem('nexora.scrollValidate'); } catch { /* storage unavailable */ }
@@ -581,7 +657,7 @@ function validationCard(ideaId, hasAnalysis, idea) {
   function draw(data) {
     const { checks, progress, update } = data;
     if (first) { const next = checks.find((c) => c.status === 'todo' || c.status === 'doing'); if (next) open.add(next.id); first = false; }
-    const head = h('div', { class: 'val-head' }, h('div', null, h('h2', null, t('val.title')), h('p', { class: 'muted' }, t('val.intro'))),
+    const head = h('div', { class: 'val-head' }, secHead('flask-conical', t('val.title'), t('val.intro'), 'green'),
       checks.length ? h('div', { class: 'val-progress' }, h('span', { class: 'num' }, t('val.progress', progress)), bar(progress.total ? (progress.done / progress.total) * 100 : 0)) : null);
     if (!checks.length) {
       root.replaceChildren(head, err, hasAnalysis
@@ -871,7 +947,7 @@ function watchCard(ideaId) {
   const load = async () => (await api('GET', `/ideas/${ideaId}/watch`)).watch;
   function draw(w) {
     clearTimeout(timer);
-    const head = h('div', { class: 'val-head' }, h('div', null, h('h2', null, t('wt.title')), h('p', { class: 'muted' }, t('wt.intro'))),
+    const head = h('div', { class: 'val-head' }, secHead('radar', t('wt.title'), t('wt.intro'), 'sky'),
       w.watching ? h('span', { class: 'badge ok' }, t('wt.on')) : null);
     let controls;
     if (!w.watching && w.otherIdea) {
@@ -1042,7 +1118,7 @@ function calculatorSection(ideaId) {
 
 function nextStepsCard(ideaId, hasAnalysis) {
   return h('div', { class: 'card next-steps', id: 'next' },
-    h('div', { class: 'val-head' }, h('div', null, h('h2', null, t('ns.title')), h('p', { class: 'muted' }, t('ns.intro')))),
+    h('div', { class: 'val-head' }, secHead('rocket', t('ns.title'), t('ns.intro'), 'amber')),
     customerPlanSection(ideaId, hasAnalysis),
     calculatorSection(ideaId));
 }
@@ -1069,7 +1145,7 @@ function claimList(claims, sourcesById) {
 function sourcesSection(sources) {
   const usable = sources.filter((s) => safeUrl(s.url));
   if (!usable.length) return null;
-  return h('section', { class: 'card r-sec', id: 'r-sources' }, h('h2', null, t('an.sources')), h('p', { class: 'muted' }, t('an.sourcesNote')),
+  return h('section', { class: 'card r-sec', id: 'r-sources' }, secHead('globe', t('an.sources'), t('an.sourcesNote'), 'slate'),
     h('ol', { class: 'sources' }, usable.map((s) => h('li', null, extLink(s.url, s.title), ' ', h('span', { class: 'muted' }, hostOf(s.url))))));
 }
 
@@ -1095,8 +1171,7 @@ async function analysisView(id) {
   } }, t('an.startValidating')) : null;
   const sources = a.result.sources || [];
   shell(h('div', { class: 'stack' },
-    back,
-    h('div', { class: 'an-head' }, h('h1', null, a.ideaSnapshot.title), shareControl(a.id)),
+    pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [a.ideaSnapshot.title, '#/ideas/' + a.ideaId], [t('an.reportCrumb')]], eyebrow: t('an.reportEyebrow'), title: a.ideaSnapshot.title, sub: t('an.generatedOn', { date: fmtDay(a.completedAt) }), actions: shareControl(a.id) }),
     a.provider === 'mock' ? alertBox('warn', t('an.mockBanner')) : null,
     (a.result.research || {}).status === 'failed' ? alertBox('warn', t('an.researchFailed')) : null,
     a.ideaSnapshot.evidenceUpdate ? alertBox('info', (a.ideaSnapshot.evidenceUpdate.evidence.length === 1 ? t('an.updatedBanner1') : t('an.updatedBanner', { n: a.ideaSnapshot.evidenceUpdate.evidence.length }))) : null,
@@ -1109,8 +1184,9 @@ async function analysisView(id) {
 function reportSections(r, { previousScores = null, planAction = null } = {}) {
   const sources = r.sources || []; // analyses made before research existed have no sources
   const sourcesById = Object.fromEntries(sources.map((s) => [s.id, s]));
-  const section = (id, title, sub, ...kids) => h('section', { class: 'card r-sec', id: 'r-' + id, 'aria-labelledby': 'r-' + id + '-h' },
-    h('div', { class: 'r-sec-head' }, h('h2', { id: 'r-' + id + '-h' }, title), sub ? h('p', { class: 'muted' }, sub) : null), ...kids);
+  const SEC_ICON = { scores: ['chart-column', 'indigo'], market: ['users', 'sky'], swot: ['layers', 'green'], risks: ['shield-alert', 'rose'], questions: ['circle-help', 'indigo'], unknowns: ['info', 'slate'] };
+  const section = (id, title, sub, ...kids) => h('section', { class: 'card r-sec', id: 'r-' + id, 'aria-label': title },
+    secHead(...(SEC_ICON[id] || ['file-text', 'indigo']).slice(0, 1), title, sub, (SEC_ICON[id] || [])[1] || 'indigo'), ...kids);
   const prevScore = Object.fromEntries((previousScores || []).map((p) => [p.dimension, p.score]));
   const delta = (s) => {
     const before = prevScore[s.dimension];
@@ -1202,7 +1278,7 @@ function shareControl(analysisId) {
     panel.hidden = !open;
     btn.setAttribute('aria-expanded', String(open));
     if (open) { panel.replaceChildren(loading()); await run(async () => draw((await api('GET', `/analyses/${analysisId}/share`)).share)); }
-  } }, t('sh.button'));
+  } }, icon('share-2'), t('sh.button'));
   wrap.append(btn, panel);
   return wrap;
 }
@@ -1451,7 +1527,7 @@ function stressCard(ideaId, idea, latest, usage) {
       } }, label);
       return b;
     };
-    const head = h('div', { class: 'st-head' }, h('span', { class: 'st-icon grill', 'aria-hidden': 'true' }, '?!'), h('div', null, h('h3', null, t('gr.title')), h('p', { class: 'muted' }, t('gr.intro'))));
+    const head = h('div', { class: 'st-head' }, h('span', { class: 'st-icon grill' }, icon('message-square-quote')), h('div', null, h('h3', null, t('gr.title')), h('p', { class: 'muted' }, t('gr.intro'))));
     let body;
     if (!s || s.status === 'failed') body = [h('div', { class: 'st-actions' }, startBtn(t('gr.start'))), creditNote('gr.cost')];
     else if (s.status === 'active') {
@@ -1469,7 +1545,7 @@ function stressCard(ideaId, idea, latest, usage) {
 
   const drawPivots = (set) => {
     clearTimeout(pollTimer);
-    const head = h('div', { class: 'st-head' }, h('span', { class: 'st-icon pivot', 'aria-hidden': 'true' }, '↗'), h('div', null, h('h3', null, t('pv.title')), h('p', { class: 'muted' }, t('pv.intro'))));
+    const head = h('div', { class: 'st-head' }, h('span', { class: 'st-icon pivot' }, icon('git-branch')), h('div', null, h('h3', null, t('pv.title')), h('p', { class: 'muted' }, t('pv.intro'))));
     const go = (label, cls = 'primary') => {
       const b = h('button', { class: cls, disabled: noCredit() || !latest, onclick: async () => {
         err.replaceChildren(); b.disabled = true;
@@ -1497,7 +1573,7 @@ function stressCard(ideaId, idea, latest, usage) {
   };
 
   root.append(
-    h('div', { class: 'val-head' }, h('div', null, h('span', { class: 'eyebrow' }, t('st.eyebrow')), h('h2', null, t('st.title')), h('p', { class: 'muted' }, t('st.intro')))),
+    h('div', { class: 'val-head' }, secHead('flame', t('st.title'), t('st.intro'), 'rose')),
     err, h('div', { class: 'st-grid' }, grillBox, pivotBox), tree);
   Promise.all([api('GET', `/ideas/${ideaId}/grill`), api('GET', `/ideas/${ideaId}/pivots`)])
     .then(([g, p]) => { drawGrill(g); drawPivots(p.set); })
@@ -1553,7 +1629,7 @@ async function grillView(id) {
   const pips = h('ol', { class: 'gr-pips', 'aria-label': t('gr.progress') });
   const bottom = h('div');
   const err = h('div');
-  const investor = (...kids) => h('div', { class: 'gr-msg them' }, h('span', { class: 'gr-avatar', 'aria-hidden': 'true' }, '?!'), h('div', { class: 'gr-bubble' }, h('span', { class: 'gr-who' }, t('gr.investor')), ...kids));
+  const investor = (...kids) => h('div', { class: 'gr-msg them' }, h('span', { class: 'gr-avatar' }, icon('user')), h('div', { class: 'gr-bubble' }, h('span', { class: 'gr-who' }, t('gr.investor')), ...kids));
   const you = (text) => h('div', { class: 'gr-msg me' }, h('div', { class: 'gr-bubble' }, h('span', { class: 'gr-who' }, t('gr.you')), h('p', null, text)));
   const ratingDots = (n) => h('span', { class: 'gr-rating ' + RATING_KIND[n], 'aria-label': t('gr.ratingAria', { n, label: t('gr.rating.' + n) }) },
     [1, 2, 3, 4, 5].map((k) => h('span', { class: 'dot' + (k <= n ? ' on' : '') })), h('span', { class: 'gr-rating-label' }, t('gr.rating.' + n)));
@@ -1583,7 +1659,7 @@ async function grillView(id) {
       if (tn.answer) msgs.push(you(tn.answer));
       if (tn.reaction) msgs.push(investor(h('p', null, tn.reaction), ratingDots(tn.rating)));
     });
-    if (pending) msgs.push(you(pending), h('div', { class: 'gr-msg them' }, h('span', { class: 'gr-avatar', 'aria-hidden': 'true' }, '?!'), h('div', { class: 'gr-bubble typing', role: 'status' }, h('span', { class: 'sr-only' }, t('gr.thinking')), h('span', { class: 'td' }), h('span', { class: 'td' }), h('span', { class: 'td' }))));
+    if (pending) msgs.push(you(pending), h('div', { class: 'gr-msg them' }, h('span', { class: 'gr-avatar' }, icon('user')), h('div', { class: 'gr-bubble typing', role: 'status' }, h('span', { class: 'sr-only' }, t('gr.thinking')), h('span', { class: 'td' }), h('span', { class: 'td' }), h('span', { class: 'td' }))));
     thread.replaceChildren(...msgs);
     const answered = s.turns.filter((x) => x.answer).length;
     pips.replaceChildren(...Array.from({ length: s.total }, (_, i) => h('li', { class: i < answered ? 'done' : i === answered && s.status === 'active' ? 'now' : '' }, h('span', { class: 'sr-only' }, t('gr.questionN', { n: i + 1, total: s.total })))));
@@ -1618,8 +1694,7 @@ async function grillView(id) {
   };
 
   shell(h('div', { class: 'grill-page' },
-    h('p', null, h('a', { href: '#/ideas/' + s.ideaId }, '← ' + t('ws.backToIdea'))),
-    h('div', { class: 'gr-head' }, h('div', null, h('span', { class: 'eyebrow' }, t('gr.title')), h('h1', null, idea.title)), pips),
+    pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [idea.title, '#/ideas/' + s.ideaId], [t('gr.title')]], eyebrow: t('gr.title'), title: idea.title, actions: pips }),
     s.sample ? alertBox('warn', t('gr.sample')) : null,
     h('div', { class: 'card gr-chat' }, thread, err, bottom)), 'dash');
   draw();
@@ -1647,10 +1722,10 @@ async function battleView() {
   shell(loading(), 'dash');
   const { ideas } = await api('GET', '/ideas');
   const analysed = ideas.filter((i) => i.latest);
-  const head = h('div', { class: 'page-head' }, h('div', null, h('span', { class: 'eyebrow' }, t('bt.eyebrow')), h('h1', null, t('bt.title')), h('p', { class: 'muted' }, t('bt.subtitle'))));
+  const head = pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [t('bt.eyebrow')]], eyebrow: t('bt.eyebrow'), title: t('bt.title'), sub: t('bt.subtitle') });
   if (analysed.length < 2) {
     shell(h('div', { class: 'stack' }, head, h('div', { class: 'card empty' }, h('h2', null, t('bt.needTwo')), h('p', { class: 'muted' }, t('bt.needTwoText', { n: analysed.length })),
-      h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')))), 'dash');
+      h('a', { class: 'btn primary', href: '#/ideas/new' }, icon('plus'), t('nav.newIdea')))), 'battle');
     return;
   }
   // colour follows the idea: each picked idea keeps its slot until it is removed
@@ -1691,11 +1766,11 @@ async function battleView() {
         h('span', { class: 'badge ' + GRADE_KIND[c.r.assessment.grade] }, t('grade.' + c.r.assessment.grade)),
         h('span', { class: 'bt-avg' }, h('strong', { class: 'num' }, c.avg.toFixed(1)), h('small', null, t('dash.avgOf')))))),
       h('div', { class: 'card bt-verdict' },
-        h('h2', null, tie ? t('bt.tieTitle') : t('bt.winTitle', { letter: winner.letter, title: winner.idea.title })),
+        secHead(tie ? 'scale' : 'trophy', tie ? t('bt.tieTitle') : t('bt.winTitle', { letter: winner.letter, title: winner.idea.title }), null, tie ? 'slate' : 'amber'),
         reasons.length ? h('ul', { class: 'bt-reasons' }, reasons.map((x) => h('li', null, x))) : null,
         h('p', { class: 'muted' }, t('bt.caveat'))),
-      h('section', { class: 'card' }, h('div', { class: 'r-sec-head' }, h('h2', null, t('bt.scoresTitle')), h('p', { class: 'muted' }, t('bt.scoresSub'))), dotStrip(cs), scoreTable(cs)),
-      h('section', { class: 'card' }, h('div', { class: 'r-sec-head' }, h('h2', null, t('bt.risksTitle'))),
+      h('section', { class: 'card' }, secHead('chart-column', t('bt.scoresTitle'), t('bt.scoresSub'), 'indigo'), dotStrip(cs), scoreTable(cs)),
+      h('section', { class: 'card' }, secHead('shield-alert', t('bt.risksTitle'), null, 'rose'),
         h('div', { class: 'bt-cols c' + cs.length }, cs.map((c) => h('div', { class: 'bt-col' },
           h('h3', null, h('span', { class: 'bt-letter s' + (c.k + 1) }, c.letter), ' ', c.idea.title),
           [...c.r.risks].sort((a, b) => ['high', 'medium', 'low'].indexOf(a.level) - ['high', 'medium', 'low'].indexOf(b.level)).slice(0, 3).map((x) =>
@@ -1704,7 +1779,7 @@ async function battleView() {
     );
   };
 
-  shell(h('div', { class: 'stack' }, head, picker, err, body), 'dash');
+  shell(h('div', { class: 'stack' }, head, picker, err, body), 'battle');
   await draw();
 }
 

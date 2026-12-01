@@ -86,7 +86,8 @@ src/
     ai/                 gateway + provider adapters (mock, anthropic): the only code that talks to AI
     usage/              monthly credits, global token limit, usage log
     i18n/               supported languages
-public/                 the web UI (plain JavaScript), calc.js (cost/profit math, shared with the tests) and translation files (locales/*.json)
+public/                 the web UI (plain JavaScript), calc.js (cost/profit math, shared with the tests), icons.js (Lucide icons, ISC),
+                        fonts/ (Inter, OFL) and translation files (locales/*.json)
 tests/                  node:test suites
 docs/                   SPEC.md (product), DECISIONS.md, STATUS.md: the source of truth
 scripts/ai-check.ts     safe check of a real AI provider (see docs/STATUS.md)

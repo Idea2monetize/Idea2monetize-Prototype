@@ -698,5 +698,15 @@
   "err.grill_busy": "Yatırımcı hâlâ cevap veriyor. Lütfen biraz bekleyin.",
   "err.grill_not_active": "Bu tur zaten bitti.",
   "err.ai_unavailable": "Yapay zekâ cevap vermedi. Lütfen tekrar deneyin; ek kredi kullanılmaz.",
-  "err.pivots_running": "Pivotlar zaten hazırlanıyor."
+  "err.pivots_running": "Pivotlar zaten hazırlanıyor.",
+  "nav.breadcrumb": "Konum",
+  "nav.main": "Ana menü",
+  "nav.close": "Menüyü kapat",
+  "nav.open": "Menüyü aç",
+  "sb.credits": "Krediler",
+  "sb.workspace": "Çalışma alanı",
+  "sb.more": "Diğer",
+  "an.reportCrumb": "Rapor",
+  "an.reportEyebrow": "Analiz raporu",
+  "an.generatedOn": "{date} tarihinde oluşturuldu"
 }

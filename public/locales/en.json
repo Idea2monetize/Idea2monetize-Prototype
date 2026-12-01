@@ -698,5 +698,15 @@
   "err.grill_busy": "The investor is still answering. Please wait a moment.",
   "err.grill_not_active": "This round is already finished.",
   "err.ai_unavailable": "The AI did not answer. Please try again; no extra credit is used.",
-  "err.pivots_running": "Pivots are already being made."
+  "err.pivots_running": "Pivots are already being made.",
+  "nav.breadcrumb": "Breadcrumb",
+  "nav.main": "Main menu",
+  "nav.close": "Close menu",
+  "nav.open": "Open menu",
+  "sb.credits": "Credits",
+  "sb.workspace": "Workspace",
+  "sb.more": "More",
+  "an.reportCrumb": "Report",
+  "an.reportEyebrow": "Analysis report",
+  "an.generatedOn": "Generated on {date}"
 }
