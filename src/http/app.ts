@@ -24,6 +24,8 @@ export interface AppDeps {
   identity: IdentityService;
   publicDir: string;
   maxRequestsPerMinute: number;
+  /** Read the client IP from X-Forwarded-For (only when a hosting proxy sets it). */
+  trustProxy?: boolean;
 }
 
 function parseCookies(h: string | undefined): Record<string, string> {
@@ -42,6 +44,19 @@ function originHost(origin: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The client's IP address. Behind one hosting proxy, the proxy appends the real address as the LAST
+ * X-Forwarded-For entry; earlier entries come from the client and can be faked, so they are ignored.
+ */
+export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const xff = req.headers['x-forwarded-for'];
+    const last = (Array.isArray(xff) ? xff.join(',') : xff ?? '').split(',').map((x) => x.trim()).filter(Boolean).pop();
+    if (last) return last;
+  }
+  return req.socket.remoteAddress ?? 'unknown';
 }
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -103,7 +118,7 @@ export function createHandler(deps: AppDeps) {
       const m = matchRoute(deps.routes, method, url.pathname);
       if (m === null) throw notFound();
       if (m === 'method') throw new HttpError(405, 'method_not_allowed');
-      const ip = req.socket.remoteAddress ?? 'unknown';
+      const ip = clientIp(req, deps.trustProxy === true);
       if (!limiter.hit(`ip:${ip}`, deps.maxRequestsPerMinute)) throw tooMany();
       if (m.route.strictLimit && !limiter.hit(`strict:${m.route.pattern}:${ip}`, m.route.strictLimit)) throw tooMany();
 
@@ -119,11 +134,12 @@ export function createHandler(deps: AppDeps) {
       userId = user?.id ?? null;
       if (m.route.auth && !user) throw new HttpError(401, 'unauthorized');
       if (user && !limiter.hit(`user:${user.id}`, deps.maxRequestsPerMinute)) throw tooMany();
+      if (user) deps.identity.touch(user.id);
 
       const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req);
       const out = await m.route.handler({ params: m.params, body, user, token });
       status = out.status ?? 200;
-      send(res, status, out.body, out.cookies ? { 'Set-Cookie': out.cookies } : {});
+      send(res, status, out.body, { ...out.headers, ...(out.cookies ? { 'Set-Cookie': out.cookies } : {}) });
     } catch (e) {
       if (e instanceof HttpError) {
         status = e.status;

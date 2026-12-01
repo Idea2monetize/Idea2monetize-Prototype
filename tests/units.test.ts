@@ -349,3 +349,38 @@ test('prompt: an evidence update includes the previous analysis and the evidence
   assert.match(p.user, /<evidence>\n\[E1\] Question: Will they pay\?\nFounder's verdict: supports\nNotes:\n- 5 of 8 said yes\n<\/evidence>/);
   assert.doesNotMatch(buildPrompt(idea, 'en').system, /This is an UPDATE/);
 });
+
+test('config: production needs APP_SECRET, uses secure cookies and a real mailer', async () => {
+  const { createMailer } = await import('../src/app.ts');
+  assert.throws(() => loadConfig({ NODE_ENV: 'production' }), /APP_SECRET is required/);
+  assert.throws(() => loadConfig({ APP_SECRET: 'too-short' }), /at least 32/);
+  const prod = loadConfig({ NODE_ENV: 'production', APP_SECRET: 'x'.repeat(40) });
+  assert.equal(prod.secureCookies, true);
+  assert.throws(() => createMailer(prod), /only prints emails/);
+  assert.throws(() => createMailer(loadConfig({ MAIL_PROVIDER: 'resend' })), /RESEND_API_KEY/);
+  assert.equal(loadConfig({ NODE_ENV: 'production', APP_SECRET: 'x'.repeat(40), SECURE_COOKIES: '0' }).secureCookies, false);
+  const dev = loadConfig({});
+  assert.equal(dev.secureCookies, false);
+  assert.equal(dev.appSecret.length, 64, 'random secret in development');
+  assert.equal(loadConfig({ APP_URL: 'https://x.example/' }).appUrl, 'https://x.example');
+});
+
+test('client IP: X-Forwarded-For is only used behind a trusted proxy, and only its last entry', async () => {
+  const { clientIp } = await import('../src/http/app.ts');
+  const req = (xff?: string) => ({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress: '10.0.0.1' } }) as never;
+  assert.equal(clientIp(req('1.2.3.4'), false), '10.0.0.1');
+  assert.equal(clientIp(req('6.6.6.6, 1.2.3.4'), true), '1.2.3.4');
+  assert.equal(clientIp(req(), true), '10.0.0.1');
+});
+
+test('resend mailer sends the expected request and reports failures', async () => {
+  const { createResendMailer } = await import('../src/modules/mail/index.ts');
+  const calls: { url: string; init: RequestInit }[] = [];
+  const ok = createResendMailer({ apiKey: 'k', from: 'Nexora <no-reply@x.example>', fetchFn: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response('{}', { status: 200 }); }) as never });
+  await ok.send({ to: 'a@b.co', subject: 'S', text: 'T' });
+  assert.equal(calls[0].url, 'https://api.resend.com/emails');
+  assert.equal((calls[0].init.headers as Record<string, string>).authorization, 'Bearer k');
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { from: 'Nexora <no-reply@x.example>', to: ['a@b.co'], subject: 'S', text: 'T' });
+  const bad = createResendMailer({ apiKey: 'k', from: 'f', fetchFn: (async () => new Response('no', { status: 422 })) as never });
+  await assert.rejects(bad.send({ to: 'a@b.co', subject: 'S', text: 'T' }), /mail_failed_422/);
+});

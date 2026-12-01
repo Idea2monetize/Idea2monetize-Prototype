@@ -16,6 +16,9 @@ import { AnalysisService } from './modules/analysis/service.ts';
 import { analysisRoutes } from './modules/analysis/routes.ts';
 import { ValidationService } from './modules/validation/service.ts';
 import { validationRoutes } from './modules/validation/routes.ts';
+import { AccountService } from './modules/account/service.ts';
+import { accountRoutes } from './modules/account/routes.ts';
+import { createLogMailer, createResendMailer, type Mailer } from './modules/mail/index.ts';
 import { createHandler } from './http/app.ts';
 import { route } from './http/router.ts';
 
@@ -32,14 +35,27 @@ export function createProvider(cfg: Config): AiProvider {
   }
 }
 
+export function createMailer(cfg: Config): Mailer {
+  switch (cfg.mail.provider) {
+    case 'log':
+      if (cfg.production) throw new Error('MAIL_PROVIDER=log only prints emails. Set MAIL_PROVIDER=resend in production.');
+      return createLogMailer();
+    case 'resend':
+      return createResendMailer({ apiKey: cfg.mail.resendKey, from: cfg.mail.from });
+    default:
+      throw new Error(`Unknown MAIL_PROVIDER "${cfg.mail.provider}". Use "log" or "resend".`);
+  }
+}
+
 export interface App {
   server: Server; db: Db; cfg: Config; analysis: AnalysisService; usage: UsageService; provider: AiProvider;
 }
 
 /** Composition root: the only place where modules are wired together. */
-export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg)): App {
+export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg), mailer: Mailer = createMailer(cfg)): App {
   const db = openDb(cfg.dbPath);
-  const identity = new IdentityService(db);
+  const identity = new IdentityService(db, { secret: cfg.appSecret, appUrl: cfg.appUrl, mailer });
+  const account = new AccountService(db, identity);
   const ideas = new IdeasService(db);
   const usage = new UsageService(db, cfg);
   const gateway = new AiGateway(provider, usage, cfg.ai.timeoutMs, cfg.ai.models);
@@ -52,8 +68,9 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
     ...ideasRoutes(ideas, cfg),
     ...analysisRoutes(analysis, usage),
     ...validationRoutes(validation, analysis),
+    ...accountRoutes(account, cfg.secureCookies),
   ];
-  const handler = createHandler({ routes, identity, publicDir: join(ROOT, 'public'), maxRequestsPerMinute: cfg.limits.maxRequestsPerMinute });
+  const handler = createHandler({ routes, identity, publicDir: join(ROOT, 'public'), maxRequestsPerMinute: cfg.limits.maxRequestsPerMinute, trustProxy: cfg.trustProxy });
   return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider };
 }
 

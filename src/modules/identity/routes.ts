@@ -23,6 +23,13 @@ export function identityRoutes(svc: IdentityService, secure: boolean): Route[] {
       return { status: 204, cookies: [clearCookie(secure)] };
     }),
     // Public: tells a client whether it is signed in without producing a 401 (used by the web UI on startup).
+    // Always 204, whether or not the email has an account, so the form cannot be used to find out who is registered.
+    route('POST', '/api/v1/auth/forgot', false, async (c) => {
+      await svc.requestPasswordReset(c.body.email);
+      return { status: 204 };
+    }, 5),
+    route('POST', '/api/v1/auth/reset', false, async (c) => authed(await svc.resetPassword(c.body.token, c.body.password), 200), 10),
+    route('POST', '/api/v1/me/password', true, async (c) => authed(await svc.changePassword(c.user!.id, c.body.current, c.body.password), 200), 10),
     route('GET', '/api/v1/session', false, (c) => ({ body: { user: c.user } })),
     route('GET', '/api/v1/me', true, (c) => ({ body: { user: c.user ?? (() => { throw unauthorized(); })() } })),
     route('PATCH', '/api/v1/me', true, (c) => ({ body: { locale: svc.setLocale(c.user!.id, c.body.locale) } })),

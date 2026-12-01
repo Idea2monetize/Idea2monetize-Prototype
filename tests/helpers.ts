@@ -2,15 +2,22 @@ import type { AddressInfo } from 'node:net';
 import { createApp, loadConfig, type App } from '../src/app.ts';
 import type { AiProvider } from '../src/modules/ai/types.ts';
 import { createMockProvider } from '../src/modules/ai/providers/mock.ts';
+import type { Mail, Mailer } from '../src/modules/mail/index.ts';
+
+/** A mailer that keeps the emails in memory instead of sending them. */
+export function memoryMailer(): Mailer & { sent: Mail[] } {
+  const sent: Mail[] = [];
+  return { name: 'memory', sent, async send(m) { sent.push(m); } };
+}
 
 export interface TestApp extends App {
   base: string;
   close(): Promise<void>;
 }
 
-export async function startApp(env: Record<string, string> = {}, provider?: AiProvider): Promise<TestApp> {
+export async function startApp(env: Record<string, string> = {}, provider?: AiProvider, mailer: Mailer = memoryMailer()): Promise<TestApp> {
   const cfg = loadConfig({ DB_PATH: ':memory:', AI_PROVIDER: 'mock', ...env });
-  const app = createApp(cfg, provider ?? createMockProvider());
+  const app = createApp(cfg, provider ?? createMockProvider(), mailer);
   await new Promise<void>((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   return {

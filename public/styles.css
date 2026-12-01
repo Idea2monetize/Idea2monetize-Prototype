@@ -325,3 +325,12 @@ ul.plan li { display: flex; flex-direction: column; gap: .1rem; margin: .5rem 0;
 ul.plan li .muted { font-size: .86rem; }
 button.small-btn { height: 36px; margin-top: .75rem; font-size: .88rem; }
 .list-row .val-meta { color: var(--ok); font-weight: 550; }
+
+/* ---------- account and password pages ---------- */
+.stack.narrow { max-width: 640px; }
+.label-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.small-link { font-size: .85rem; }
+.acct h2 { font-size: 1.1rem; margin-bottom: .35rem; }
+.acct > p.muted { margin: 0 0 1.1rem; }
+.acct-form { max-width: 380px; margin-top: .9rem; }
+.acct-form .field:last-of-type { margin-bottom: 1.1rem; }

@@ -1,0 +1,51 @@
+import type { Db } from '../../db/index.ts';
+import { newId, nowIso, tx } from '../../db/index.ts';
+import { HttpError } from '../../http/errors.ts';
+import type { IdentityService } from '../identity/service.ts';
+
+/**
+ * The user's own data as a whole: download it, or delete the account with everything in it.
+ * This is the one module that reads across all tables, because these two rights cover all of them (KVKK / GDPR).
+ */
+export class AccountService {
+  db: Db;
+  identity: IdentityService;
+  constructor(db: Db, identity: IdentityService) {
+    this.db = db;
+    this.identity = identity;
+  }
+
+  /** Everything stored about the user, as plain JSON. Password hash and session tokens are left out. */
+  export(userId: string): Record<string, unknown> {
+    const all = (sql: string) => this.db.prepare(sql).all(userId) as Record<string, unknown>[];
+    const json = (v: unknown) => { try { return typeof v === 'string' ? JSON.parse(v) : v; } catch { return v; } };
+    const user = this.db.prepare('SELECT id, email, locale, created_at FROM users WHERE id = ?').get(userId);
+    return {
+      exportedAt: nowIso(),
+      account: user,
+      ideas: all('SELECT id, title, description, problem, target_customer, revenue_model, target_market, created_at, updated_at, deleted_at FROM ideas WHERE user_id = ? ORDER BY created_at'),
+      analyses: all('SELECT id, idea_id, status, output_language, idea_snapshot, result, error_code, model, created_at, completed_at FROM analyses WHERE user_id = ? ORDER BY created_at')
+        .map((a) => ({ ...a, idea_snapshot: json(a.idea_snapshot), result: json(a.result) })),
+      checks: all('SELECT id, idea_id, analysis_id, position, question, method, action, script, status, outcome, created_at, updated_at, completed_at FROM checks WHERE user_id = ? ORDER BY idea_id, position')
+        .map((c) => ({ ...c, script: json(c.script) })),
+      evidence: all('SELECT id, check_id, note, created_at FROM evidence WHERE user_id = ? ORDER BY created_at'),
+      activity: all('SELECT action, created_at FROM audit_log WHERE user_id = ? ORDER BY created_at'),
+    };
+  }
+
+  /**
+   * Permanently deletes the account and all its data (ideas, analyses, checks, evidence, sessions, activity).
+   * AI usage rows are kept for cost accounting, but are no longer linked to the person (user_id becomes "deleted").
+   */
+  async delete(userId: string, password: unknown): Promise<void> {
+    await this.identity.checkPassword(userId, password);
+    const running = this.db.prepare("SELECT COUNT(*) AS n FROM analyses WHERE user_id = ? AND status IN ('queued','running')").get(userId) as { n: number };
+    if (running.n > 0) throw new HttpError(409, 'analysis_in_progress');
+    tx(this.db, () => {
+      this.db.prepare("UPDATE usage_events SET user_id = 'deleted' WHERE user_id = ?").run(userId);
+      this.db.prepare('DELETE FROM audit_log WHERE user_id = ?').run(userId);
+      this.db.prepare('DELETE FROM users WHERE id = ?').run(userId); // the rest goes by ON DELETE CASCADE
+      this.db.prepare('INSERT INTO audit_log (id, user_id, action, created_at) VALUES (?, NULL, ?, ?)').run(newId(), 'account_deleted', nowIso());
+    });
+  }
+}

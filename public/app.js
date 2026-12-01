@@ -80,7 +80,7 @@ function shell(content, active) {
   root.append(
     h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' },
       brand(),
-      h('nav', { class: 'nav' }, link('#/', t('nav.dashboard'), 'dash'), link('#/ideas/new', t('nav.newIdea'), 'new')),
+      h('nav', { class: 'nav' }, link('#/', t('nav.dashboard'), 'dash'), link('#/ideas/new', t('nav.newIdea'), 'new'), link('#/account', t('nav.account'), 'account')),
       langSelect(),
       h('button', { class: 'ghost', onclick: async () => { await api('POST', '/auth/logout').catch(() => {}); state.user = null; location.hash = '#/login'; render(); } }, t('nav.logout')))),
     h('main', null, content));
@@ -109,20 +109,124 @@ function authView(mode) {
   },
     err,
     h('div', { class: 'field' }, h('label', { for: 'email' }, t('auth.email')), email),
-    h('div', { class: 'field' }, h('label', { for: 'pw' }, t('auth.password')), pw, mode === 'register' ? h('div', { class: 'help' }, t('auth.passwordHint')) : null),
+    h('div', { class: 'field' },
+      h('div', { class: 'label-row' }, h('label', { for: 'pw' }, t('auth.password')), mode === 'login' ? h('a', { class: 'small-link', href: '#/forgot' }, t('auth.forgot')) : null),
+      pw, mode === 'register' ? h('div', { class: 'help' }, t('auth.passwordHint')) : null),
     h('button', { class: 'primary block', type: 'submit' }, mode === 'login' ? t('auth.login') : t('auth.register')));
-  shell(h('div', { class: 'auth' },
-    h('section', { class: 'auth-form' }, h('div', { class: 'auth-form-inner' },
-      h('h1', null, t(mode === 'login' ? 'auth.title.login' : 'auth.title.register')),
-      h('p', { class: 'sub' }, getDraft() ? t('auth.subtitle.draft') : t(mode === 'login' ? 'auth.subtitle.login' : 'auth.subtitle.register')),
-      form,
-      h('p', { class: 'switch' }, t(mode === 'login' ? 'auth.switchPrompt.login' : 'auth.switchPrompt.register'), ' ',
-        h('a', { href: mode === 'login' ? '#/register' : '#/login' }, t(mode === 'login' ? 'auth.switchToRegister' : 'auth.switchToLogin'))),
-      h('p', { class: 'fineprint' }, t('auth.privacy')))),
+  shell(authFrame(
+    t(mode === 'login' ? 'auth.title.login' : 'auth.title.register'),
+    getDraft() ? t('auth.subtitle.draft') : t(mode === 'login' ? 'auth.subtitle.login' : 'auth.subtitle.register'),
+    form,
+    h('p', { class: 'switch' }, t(mode === 'login' ? 'auth.switchPrompt.login' : 'auth.switchPrompt.register'), ' ',
+      h('a', { href: mode === 'login' ? '#/register' : '#/login' }, t(mode === 'login' ? 'auth.switchToRegister' : 'auth.switchToLogin'))),
+    h('p', { class: 'fineprint' }, t('auth.privacy'))), mode);
+}
+
+/** The two-column sign-in layout: a form on the left, the product on the right. */
+function authFrame(title, sub, ...content) {
+  return h('div', { class: 'auth' },
+    h('section', { class: 'auth-form' }, h('div', { class: 'auth-form-inner' }, h('h1', null, title), h('p', { class: 'sub' }, sub), content)),
     h('aside', { class: 'auth-aside' }, h('div', { class: 'auth-aside-inner' },
       h('h2', null, t('auth.headline')),
       h('p', { class: 'lead' }, t('auth.tagline')),
-      reportExcerpt()))), mode);
+      reportExcerpt())));
+}
+
+/** Forgot password: always shows the same answer, whether or not the email has an account. */
+function forgotView() {
+  const err = h('div');
+  const email = h('input', { id: 'email', type: 'email', autocomplete: 'email', required: true });
+  const body = h('div', null,
+    h('form', {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.replaceChildren();
+        try {
+          await api('POST', '/auth/forgot', { email: email.value });
+          body.replaceChildren(alertBox('info', t('auth.forgot.sent', { email: email.value.trim() })), h('p', { class: 'muted small' }, t('auth.forgot.spam')));
+        } catch (ex) { err.append(alertBox('error', errText(ex))); }
+      },
+    }, err,
+    h('div', { class: 'field' }, h('label', { for: 'email' }, t('auth.email')), email),
+    h('button', { class: 'primary block', type: 'submit' }, t('auth.forgot.send'))));
+  shell(authFrame(t('auth.forgot.title'), t('auth.forgot.sub'), body,
+    h('p', { class: 'switch' }, h('a', { href: '#/login' }, '← ' + t('auth.forgot.back')))), 'forgot');
+}
+
+/** Reset password from the emailed link (#/reset?token=...). Signs the user in when done. */
+function resetView(token) {
+  const err = h('div');
+  const pw = h('input', { id: 'pw', type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
+  const form = h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.replaceChildren();
+      try {
+        const r = await api('POST', '/auth/reset', { token, password: pw.value });
+        state.user = r.user;
+        setLocale(r.user.locale, false);
+        try { sessionStorage.setItem('nexora.flash', 'auth.reset.done'); } catch { /* storage unavailable */ }
+        location.hash = '#/';
+      } catch (ex) {
+        err.append(alertBox('error', errText(ex)));
+        if (ex.code === 'invalid_reset_link') form.querySelector('button').disabled = true;
+      }
+    },
+  }, err,
+  h('div', { class: 'field' }, h('label', { for: 'pw' }, t('auth.reset.new')), pw, h('div', { class: 'help' }, t('auth.passwordHint'))),
+  h('button', { class: 'primary block', type: 'submit' }, t('auth.reset.save')));
+  shell(authFrame(t('auth.reset.title'), t('auth.reset.sub'), form,
+    h('p', { class: 'switch' }, h('a', { href: '#/forgot' }, t('auth.reset.again')))), 'reset');
+}
+
+/** Account: change password, download data, delete the account. */
+function accountView() {
+  const section = (title, text, ...kids) => h('section', { class: 'card acct' }, h('h2', null, title), text ? h('p', { class: 'muted' }, text) : null, kids);
+
+  const pwErr = h('div');
+  const cur = h('input', { id: 'cur', type: 'password', autocomplete: 'current-password', required: true });
+  const next = h('input', { id: 'next', type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
+  const pwForm = h('form', {
+    class: 'acct-form',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      pwErr.replaceChildren();
+      try {
+        await api('POST', '/me/password', { current: cur.value, password: next.value });
+        pwForm.reset();
+        pwErr.append(alertBox('info', t('acct.pw.done')));
+      } catch (ex) { pwErr.append(alertBox('error', errText(ex))); }
+    },
+  }, pwErr,
+  h('div', { class: 'field' }, h('label', { for: 'cur' }, t('acct.pw.current')), cur),
+  h('div', { class: 'field' }, h('label', { for: 'next' }, t('acct.pw.new')), next, h('div', { class: 'help' }, t('auth.passwordHint'))),
+  h('button', { class: 'primary', type: 'submit' }, t('acct.pw.save')));
+
+  const delErr = h('div');
+  const delPw = h('input', { id: 'delpw', type: 'password', autocomplete: 'current-password', required: true });
+  const delForm = h('form', {
+    class: 'acct-form',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      delErr.replaceChildren();
+      if (!confirm(t('acct.del.confirm'))) return;
+      try {
+        await api('POST', '/me/delete', { password: delPw.value });
+        state.user = null;
+        setDraft('');
+        location.hash = '#/';
+        render();
+      } catch (ex) { delErr.append(alertBox('error', errText(ex))); }
+    },
+  }, delErr,
+  h('div', { class: 'field' }, h('label', { for: 'delpw' }, t('acct.del.password')), delPw),
+  h('button', { class: 'danger', type: 'submit' }, t('acct.del.button')));
+
+  shell(h('div', { class: 'stack narrow' },
+    h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('acct.title')), h('p', { class: 'muted' }, t('acct.signedInAs', { email: state.user.email })))),
+    section(t('acct.pw.title'), null, pwForm),
+    section(t('acct.data.title'), t('acct.data.text'), h('a', { class: 'btn', href: '/api/v1/me/export', download: '' }, t('acct.data.button'))),
+    section(t('acct.del.title'), t('acct.del.text'), delForm)), 'account');
 }
 
 /** Illustration of a finished analysis (static example, hidden from screen readers). `wide` adds all six scores. */
@@ -159,7 +263,10 @@ async function dashboardView() {
     : h('div', { class: 'card empty' }, h('h2', null, t('dash.empty.title')), h('p', { class: 'muted' }, t('dash.empty.text')),
         h('ol', null, h('li', null, t('auth.step1.title')), h('li', null, t('auth.step2.title')), h('li', null, t('auth.step3.title'))),
         h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')));
+  let flash = null;
+  try { flash = sessionStorage.getItem('nexora.flash'); sessionStorage.removeItem('nexora.flash'); } catch { /* storage unavailable */ }
   shell(h('div', { class: 'stack' },
+    flash ? alertBox('info', t(flash)) : null,
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, t('dash.title')), h('p', { class: 'muted' }, t('dash.subtitle'))),
       h('div', { class: 'actions' }, usageLine, ideas.ideas.length ? h('a', { class: 'btn primary', href: '#/ideas/new' }, t('nav.newIdea')) : null)),
     list), 'dash');
@@ -552,14 +659,18 @@ async function render() {
   clearTimeout(state.pollTimer);
   const hash = location.hash || '#/';
   try {
+    const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);
+    if (reset) return resetView(decodeURIComponent(reset[1]));
     if (!state.user) {
       if (hash === '#/' || hash === '#') return homeView();
+      if (hash === '#/forgot') return forgotView();
       authView(hash === '#/register' ? 'register' : 'login');
       if (hash !== '#/register' && hash !== '#/login') location.hash = '#/login';
       return;
     }
     let m;
-    if (hash === '#/login' || hash === '#/register') { location.hash = '#/'; return; }
+    if (hash === '#/login' || hash === '#/register' || hash === '#/forgot') { location.hash = '#/'; return; }
+    if (hash === '#/account') return accountView();
     if (hash === '#/' || hash === '') return await dashboardView();
     if (hash === '#/ideas/new') return await newIdeaView();
     if ((m = /^#\/ideas\/([\w-]+)\/edit$/.exec(hash))) return await ideaFormView(m[1]);

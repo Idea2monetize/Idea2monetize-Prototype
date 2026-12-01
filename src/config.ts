@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 // All configuration comes from environment variables. Defaults are PROVISIONAL (see docs/DECISIONS.md).
 function int(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -45,6 +47,13 @@ function effort(): string {
   return v;
 }
 
+function appSecret(): string {
+  const v = process.env.APP_SECRET || '';
+  if (v && v.length < 32) throw new Error('APP_SECRET must be at least 32 characters');
+  if (!v && process.env.NODE_ENV === 'production') throw new Error('APP_SECRET is required when NODE_ENV=production');
+  return v || randomBytes(32).toString('hex'); // development: a new secret per start
+}
+
 export function loadConfig(overrides: Record<string, string> = {}) {
   const saved = { ...process.env };
   Object.assign(process.env, overrides);
@@ -52,7 +61,20 @@ export function loadConfig(overrides: Record<string, string> = {}) {
     return {
       port: int('PORT', 3000),
       dbPath: process.env.DB_PATH || 'data/prototype.db',
-      secureCookies: process.env.SECURE_COOKIES === '1',
+      // Cookies only over HTTPS. On by default in production (NODE_ENV=production); SECURE_COOKIES=0 turns it off.
+      secureCookies: process.env.SECURE_COOKIES === '1' || (process.env.NODE_ENV === 'production' && process.env.SECURE_COOKIES !== '0'),
+      production: process.env.NODE_ENV === 'production',
+      // Public address of the site, used in links inside emails (no trailing slash).
+      appUrl: (process.env.APP_URL || `http://localhost:${int('PORT', 3000)}`).replace(/\/+$/, ''),
+      // Signs password-reset links. Must be set (long and random) in production, or links break on every restart.
+      appSecret: appSecret(),
+      // Behind a hosting proxy every request comes from the proxy; then the client IP is read from X-Forwarded-For.
+      trustProxy: process.env.TRUST_PROXY === '1',
+      mail: {
+        provider: (process.env.MAIL_PROVIDER || 'log').toLowerCase(),
+        from: process.env.MAIL_FROM || '',
+        resendKey: process.env.RESEND_API_KEY || '',
+      },
       ai: {
         provider: (process.env.AI_PROVIDER || 'mock').toLowerCase(),
         models: tierModels(),

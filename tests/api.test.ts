@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, api, registerUser, createIdea, IDEA } from './helpers.ts';
+import { startApp, api, registerUser, createIdea, IDEA, memoryMailer } from './helpers.ts';
+import { computeStats } from '../src/tools/stats.ts';
+import { IdentityService } from '../src/modules/identity/service.ts';
 import { createMockProvider } from '../src/modules/ai/providers/mock.ts';
 
 test('auth: register, me, login, logout, validation', async () => {
@@ -536,5 +538,152 @@ test('database: migration 2 (validation tables) is applied', async () => {
     assert.equal(v.v, 2);
     const tables = (app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
     for (const t of ['checks', 'evidence']) assert.ok(tables.includes(t), t);
+  } finally { await app.close(); }
+});
+
+const linkToken = (text: string) => decodeURIComponent(/#\/reset\?token=([^\s]+)/.exec(text)![1]);
+
+test('password reset: same answer for unknown emails, one-time link, all sessions signed out, per-email limit', async () => {
+  const mailer = memoryMailer();
+  const app = await startApp({ APP_URL: 'https://nexora.example' }, undefined, mailer);
+  try {
+    const u = await registerUser(app);
+    const unknown = await api(app, 'POST', '/api/v1/auth/forgot', { body: { email: 'nobody@example.com' } });
+    assert.equal(unknown.status, 204);
+    assert.equal(mailer.sent.length, 0);
+    assert.equal((await api(app, 'POST', '/api/v1/auth/forgot', { body: { email: 'not-an-email' } })).status, 400);
+
+    const r = await api(app, 'POST', '/api/v1/auth/forgot', { body: { email: u.email.toUpperCase() } });
+    assert.equal(r.status, 204);
+    await new Promise((res) => setImmediate(res));
+    assert.equal(mailer.sent.length, 1);
+    assert.equal(mailer.sent[0].to, u.email);
+    assert.match(mailer.sent[0].text, /^[\s\S]*https:\/\/nexora\.example\/#\/reset\?token=/);
+    const token = linkToken(mailer.sent[0].text);
+
+    // a changed signature or an expired time is refused
+    const [id, exp, sig] = token.split('.');
+    for (const bad of [`${id}.${exp}.${sig.slice(0, -2)}xx`, `${id}.${Number(exp) + 1000}.${sig}`, `${id}.1.${sig}`, 'garbage']) {
+      assert.equal((await api(app, 'POST', '/api/v1/auth/reset', { body: { token: bad, password: 'a-brand-new-password' } })).json.error.code, 'invalid_reset_link');
+    }
+    assert.equal((await api(app, 'POST', '/api/v1/auth/reset', { body: { token, password: 'short' } })).json.error.code, 'password_length');
+
+    const ok = await api(app, 'POST', '/api/v1/auth/reset', { body: { token, password: 'a-brand-new-password' } });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.json.token);
+    assert.equal((await api(app, 'GET', '/api/v1/me', { token: u.token })).status, 401, 'old session signed out');
+    assert.equal((await api(app, 'GET', '/api/v1/me', { token: ok.json.token })).status, 200);
+    assert.equal((await api(app, 'POST', '/api/v1/auth/login', { body: { email: u.email, password: 'correct-horse-battery' } })).status, 401);
+    assert.equal((await api(app, 'POST', '/api/v1/auth/login', { body: { email: u.email, password: 'a-brand-new-password' } })).status, 200);
+    // the link works once: the password changed, so its signature no longer matches
+    assert.equal((await api(app, 'POST', '/api/v1/auth/reset', { body: { token, password: 'yet-another-password' } })).json.error.code, 'invalid_reset_link');
+
+    // at most 5 requests per minute per IP address
+    for (let i = 0; i < 2; i++) assert.equal((await api(app, 'POST', '/api/v1/auth/forgot', { body: { email: 'nobody@example.com' } })).status, 204);
+    assert.equal((await api(app, 'POST', '/api/v1/auth/forgot', { body: { email: 'nobody@example.com' } })).status, 429);
+
+    // at most 3 emails per address per hour, from any IP (the caller is not told)
+    const direct = memoryMailer();
+    const identity = new IdentityService(app.db, { mailer: direct });
+    for (let i = 0; i < 4; i++) await identity.requestPasswordReset(u.email);
+    await new Promise((res) => setImmediate(res));
+    assert.equal(direct.sent.length, 3);
+  } finally { await app.close(); }
+});
+
+test('reset email is written in the user\'s language', async () => {
+  const mailer = memoryMailer();
+  const app = await startApp({}, undefined, mailer);
+  try {
+    const u = await registerUser(app, 'tr');
+    await api(app, 'POST', '/api/v1/auth/forgot', { body: { email: u.email } });
+    await new Promise((res) => setImmediate(res));
+    assert.match(mailer.sent[0].subject, /şifrenizi/);
+  } finally { await app.close(); }
+});
+
+test('account: change password, download data, delete account with everything in it', async () => {
+  const app = await startApp();
+  try {
+    const u = await registerUser(app);
+    const other = await registerUser(app);
+    const idea = await createIdea(app, u.token);
+    const otherIdea = await createIdea(app, other.token);
+    const a = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en' } });
+    await app.analysis.idle();
+    await api(app, 'POST', `/api/v1/ideas/${idea.id}/checks/from-analysis`, { token: u.token });
+
+    // change password
+    assert.equal((await api(app, 'POST', '/api/v1/me/password', { token: u.token, body: { current: 'wrong-password-1', password: 'a-new-password-123' } })).json.error.code, 'wrong_password');
+    const ch = await api(app, 'POST', '/api/v1/me/password', { token: u.token, body: { current: 'correct-horse-battery', password: 'a-new-password-123' } });
+    assert.equal(ch.status, 200);
+    assert.equal((await api(app, 'GET', '/api/v1/me', { token: u.token })).status, 401, 'other sessions signed out');
+    const token = ch.json.token as string;
+
+    // export
+    const ex = await api(app, 'GET', '/api/v1/me/export', { token });
+    assert.equal(ex.status, 200);
+    assert.match(ex.headers.get('content-disposition') ?? '', /attachment; filename="nexora-data-/);
+    assert.equal(ex.json.account.email, u.email);
+    assert.equal(ex.json.ideas.length, 1);
+    assert.equal(ex.json.analyses[0].id, a.json.analysis.id);
+    assert.equal(typeof ex.json.analyses[0].result, 'object');
+    assert.equal(ex.json.checks.length, 2);
+    assert.ok(Array.isArray(ex.json.checks[0].script));
+    const raw = JSON.stringify(ex.json);
+    assert.ok(!raw.includes('scrypt$'), 'no password hash');
+    assert.ok(!raw.includes(otherIdea.id), 'nothing from other users');
+    assert.equal((await api(app, 'GET', '/api/v1/me/export')).status, 401);
+
+    // delete
+    assert.equal((await api(app, 'POST', '/api/v1/me/delete', { token, body: { password: 'wrong-password-1' } })).json.error.code, 'wrong_password');
+    const del = await api(app, 'POST', '/api/v1/me/delete', { token, body: { password: 'a-new-password-123' } });
+    assert.equal(del.status, 204);
+    assert.match(del.headers.get('set-cookie') ?? '', /Max-Age=0/);
+    assert.equal((await api(app, 'GET', '/api/v1/me', { token })).status, 401);
+    assert.equal((await api(app, 'POST', '/api/v1/auth/login', { body: { email: u.email, password: 'a-new-password-123' } })).status, 401);
+    const count = (sql: string) => (app.db.prepare(sql).get(u.user.id) as { n: number }).n;
+    for (const tbl of ['ideas', 'analyses', 'checks', 'evidence', 'sessions', 'audit_log', 'usage_events']) assert.equal(count(`SELECT COUNT(*) AS n FROM ${tbl} WHERE user_id = ?`), 0, tbl);
+    assert.ok((app.db.prepare("SELECT COUNT(*) AS n FROM usage_events WHERE user_id = 'deleted'").get() as { n: number }).n >= 1, 'AI usage kept, unlinked');
+    // the email can be used again; the other user is untouched
+    assert.equal((await api(app, 'POST', '/api/v1/auth/register', { body: { email: u.email, password: 'correct-horse-battery' } })).status, 201);
+    assert.equal((await api(app, 'GET', `/api/v1/ideas/${otherIdea.id}`, { token: other.token })).status, 200);
+  } finally { await app.close(); }
+});
+
+test('account: cannot be deleted while an analysis is running', async () => {
+  const app = await startApp({}, createMockProvider({ delayMs: 300 }));
+  try {
+    const u = await registerUser(app);
+    const idea = await createIdea(app, u.token);
+    await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en' } });
+    assert.equal((await api(app, 'POST', '/api/v1/me/delete', { token: u.token, body: { password: 'correct-horse-battery' } })).json.error.code, 'analysis_in_progress');
+    await app.analysis.idle();
+    assert.equal((await api(app, 'POST', '/api/v1/me/delete', { token: u.token, body: { password: 'correct-horse-battery' } })).status, 204);
+  } finally { await app.close(); }
+});
+
+test('usage numbers: activity is recorded once a day; stats count the funnel and returning users', async () => {
+  const app = await startApp();
+  try {
+    const u = await registerUser(app);
+    const idea = await createIdea(app, u.token);
+    for (let i = 0; i < 3; i++) await api(app, 'GET', '/api/v1/ideas', { token: u.token });
+    const active = (app.db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = ? AND action = 'active'").get(u.user.id) as { n: number }).n;
+    assert.equal(active, 1);
+    await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en' } });
+    await app.analysis.idle();
+    await registerUser(app); // signs up, does nothing else
+
+    // pretend the first user signed up 10 days ago and came back today
+    const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000).toISOString();
+    app.db.prepare('UPDATE users SET created_at = ? WHERE id = ?').run(tenDaysAgo, u.user.id);
+    const s = computeStats(app.db, new Date());
+    assert.equal(s.users.total, 2);
+    assert.deepEqual([s.funnel.signedUp, s.funnel.createdIdea, s.funnel.analysed, s.funnel.startedChecks], [2, 1, 1, 0]);
+    assert.deepEqual(s.retention.week1, { eligible: 1, returned: 1 });
+    assert.equal(s.analyses.completed30d, 1);
+    assert.equal(s.cohorts.reduce((x, c) => x + c.signups, 0), 2);
+    assert.ok(!JSON.stringify(s).includes(u.email), 'no emails in the numbers');
   } finally { await app.close(); }
 });

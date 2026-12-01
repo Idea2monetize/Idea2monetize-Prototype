@@ -11,6 +11,8 @@ export interface Result {
   body?: unknown;
   /** Set-Cookie header value(s) */
   cookies?: string[];
+  /** Extra response headers (for example Content-Disposition for downloads). */
+  headers?: Record<string, string>;
 }
 export type Handler = (ctx: Ctx) => Promise<Result> | Result;
 export interface Route {

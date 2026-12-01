@@ -12,6 +12,7 @@
     "dev": "node --no-warnings --watch --env-file-if-exists=.env src/server.ts",
     "test": "node --no-warnings --test \"tests/*.test.ts\"",
     "ai:check": "node --no-warnings --env-file-if-exists=.env scripts/ai-check.ts",
-    "sample-run": "node --no-warnings --env-file-if-exists=.env scripts/sample-run.ts"
+    "sample-run": "node --no-warnings --env-file-if-exists=.env scripts/sample-run.ts",
+    "stats": "node --no-warnings --env-file-if-exists=.env scripts/stats.ts"
   }
 }

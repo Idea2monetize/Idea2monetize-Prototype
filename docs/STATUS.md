@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-30 (Phase 1a plus structured output and web research, still before the first live run). Words are defined in [README.md](README.md).
+Last updated: 2026-12-01 (accounts, usage numbers and hosting preparation; still before the first live AI run and not deployed). Words are defined in [README.md](README.md).
 
 ## Phase 1 checklist
 | Step | State |
@@ -9,7 +9,7 @@ Last updated: 2026-11-30 (Phase 1a plus structured output and web research, stil
 | 1a+. Structured output (JSON schema), refusal handling and fallback, web research with sources, `Origin: null` fix | **Implemented and tested** with the mock provider and fake HTTP clients. **Not yet run against the real API** |
 | 1b. Cost and quality measurement on sample ideas (English and Turkish) | Tool implemented (`npm run sample-run`), tested with the mock. **Not yet run** (needs the founder's key and approval) |
 | 1c. Retry for temporary provider errors; tier use beyond `analysis` | Not implemented |
-| 1d. Cleanup (committed screenshots, expired sessions), module-boundary test, account deletion | Not implemented |
+| 1d. Cleanup (committed screenshots, expired sessions), module-boundary test | Not implemented (account deletion done 2026-12-01) |
 
 ## Product status against the spec
 | Area | State | Notes |
@@ -25,7 +25,11 @@ Last updated: 2026-11-30 (Phase 1a plus structured output and web research, stil
 | Truncated-output handling | Implemented, **tested** (mock and fake provider) | Mapping of the provider's `max_tokens` stop reason is **unverified against the live API**. The output cap is now 16000 because the model's thinking counts toward it |
 | Refusals | Implemented, **tested** (fake provider) | A declined request fails as `refused`, no retry, credit refunded. On current models the API first retries on its recommended fallback model |
 | English and Turkish interface and analysis language | Implemented, **tested** | Real AI output quality in Turkish untested |
-| Authentication, user isolation | Implemented, **tested** | No email verification, password reset or account deletion |
+| Authentication, user isolation | Implemented, **tested** | No email verification |
+| Password reset, password change | Implemented, **tested** (API tests and a Chrome run with the log mailer) | Real email delivery (Resend) tested against a fake HTTP client only; needs a verified sending domain |
+| Account deletion, data download | Implemented, **tested** (API tests and a Chrome run) | |
+| Usage numbers (`npm run stats`) | Implemented, **tested** | Retention counts start from 2026-12-01 (daily activity rows did not exist before) |
+| Hosting | **Prepared, not deployed** | `Dockerfile` not built (no Docker on the development machine); production mode checked locally. Provider not chosen |
 | Business-level isolation | Partially implemented | Ideas and analyses are isolated between users; there is no "business" entity yet |
 | Dashboard | Partially implemented | Ideas and usage only |
 | Validation tracker (checks, interview scripts, evidence notes, outcomes, progress) | Implemented, **tested** (API tests and a Chrome run with the mock) | Real quality of the AI's actions and scripts unknown |
@@ -34,6 +38,7 @@ Last updated: 2026-11-30 (Phase 1a plus structured output and web research, stil
 | Payments, subscriptions | Not implemented | Intentionally postponed |
 
 ## Automated checks (run on 2026-11-20 in the build environment)
+- 2026-12-01 (accounts and hosting preparation): `npm test` **55 of 55 passed**; type-check passed; in Chrome: change password, data download, forgot → emailed link → reset → signed in, used link refused, delete account, Turkish at phone width; the validation journey re-run with no console errors. Production mode refused to start without `APP_SECRET` and with the log mailer, and set `Secure` cookies.
 - 2026-11-30 (validation tracker): `npm test` **47 of 47 passed**; type-check passed; the full journey (analyse → checklist → evidence → outcome → update → score changes → dashboard progress) passed in Chrome with no console errors. Migration 2 was applied to the local development database (backup taken first).
 - 2026-11-30: `npm test` **41 of 41 passed**; type-check passed. New tests cover structured output, effort and fallback request shape, web search source extraction (URLs only from API blocks, never from model text; non-http URLs dropped), `pause_turn` continuation, refusals, sourced labelling (unknown source ids dropped), confidence cap, research failure, search cost, `Origin: null` → 403. The browser smoke test was **not** re-run (Playwright not installed here); the UI changes (source links, labels) were not checked in a browser.
 - 2026-11-20: `npm test`: **31 of 31 passed**. Covers authentication, user isolation, idea CRUD, the full analysis flow with the mock, Turkish output, monthly credits, the one-running-analysis guard, credit refunds, invalid-output retry, **truncated output**, **model tier routing and fallback**, **per-tier cost estimates**, global limit, request-origin check, rate limit, static serving and path traversal, translation parity and key coverage, result validation, the Anthropic adapter (fake HTTP), configuration, and **`ai:check`** (no request without `--yes`, exact requests with it, key never printed, failure hints).
