@@ -205,6 +205,12 @@ export class BusinessPlanService {
   }
 
   create(userId: string, ideaId: string): BusinessPlanState {
+    this.start(userId, ideaId);
+    return this.get(userId, ideaId);
+  }
+
+  /** Starts the plan for the latest analysis and returns the running job. */
+  start(userId: string, ideaId: string): Promise<void> {
     this.ownIdea(userId, ideaId);
     const a = this.latestAnalysis(userId, ideaId);
     if (!a) throw badRequest('no_analysis');
@@ -218,7 +224,7 @@ export class BusinessPlanService {
       .run(id, a.id, userId, lang, this.gateway.provider.name, nowIso());
     const job = this.run(id, userId, ideaId, a, lang).finally(() => this.inflight.delete(job));
     this.inflight.add(job);
-    return this.get(userId, ideaId);
+    return job;
   }
 
   private async run(id: string, userId: string, ideaId: string, a: { id: string; result: string; idea_snapshot: string }, lang: Locale): Promise<void> {
