@@ -515,31 +515,40 @@ const STATUS_KIND = { queued: 'neutral', running: 'warn', completed: 'ok', faile
 const GRADE_KIND = { promising: 'ok', needs_work: 'warn', high_risk: 'bad' };
 
 /** The steps of working on an idea, with where the founder is now. Buttons scroll to each part of the page. */
-function journey(sum, analyses) {
-  const analysed = !!sum.latest;
+const WS_TABS = [['analysis', 'gauge'], ['plan', 'target'], ['test', 'list-checks'], ['numbers', 'calculator'], ['watch', 'radar']];
+/** What the founder should do next on this idea: the tab to open and one sentence. Only one step is ever "next". */
+function nextStep(sum, analyses, ctx) {
   const running = analyses.some((a) => a.status === 'queued' || a.status === 'running');
-  const tested = sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal;
-  const steps = [
-    ['ws.j.describe', 'done', null, null],
-    ['ws.j.analyse', analysed ? 'done' : running ? 'now' : 'now', null, analysed ? null : 'top'],
-    ['ws.j.test', tested ? 'done' : analysed ? 'now' : 'later', sum.checksTotal ? `${sum.checksDone}/${sum.checksTotal}` : null, 'validate'],
-    ['ws.j.plan', tested ? 'now' : 'later', null, 'next'],
-    ['ws.j.watch', sum.watching ? 'done' : 'later', null, 'watch'],
-  ];
-  // only the first unfinished step is "now"
-  let seen = false;
-  for (const st of steps) { if (st[1] === 'now') { if (seen) st[1] = 'later'; seen = true; } }
-  return h('ol', { class: 'steps' }, steps.map(([k, st, count, target], n) =>
-    h('li', { class: 'step ' + st, 'aria-current': st === 'now' ? 'step' : null },
-      h('button', { type: 'button', class: 'step-btn', onclick: () => target === 'top' ? window.scrollTo({ top: 0, behavior: 'smooth' }) : target && document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
-        h('span', { class: 'step-dot', 'aria-hidden': 'true' }, st === 'done' ? '✓' : String(n + 1)),
-        h('span', { class: 'step-text' }, h('span', { class: 'step-name' }, t(k)), count ? h('span', { class: 'step-count num' }, count) : null),
-        st === 'done' ? h('span', { class: 'sr-only' }, t('ws.j.doneSr')) : null))));
+  if (running) return { tab: 'analysis', key: 'running' };
+  if (!sum.latest) return { tab: 'analysis', key: 'analyse' };
+  if (!ctx.hasPlan) return { tab: 'plan', key: 'plan' };
+  if (!(sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal)) return { tab: 'test', key: sum.checksTotal ? 'testMore' : 'test' };
+  if (!ctx.hasNumbers) return { tab: 'numbers', key: 'numbers' };
+  if (!sum.watching) return { tab: 'watch', key: 'watch' };
+  return { tab: null, key: 'allSet' };
+}
+/** Tabs of the idea page. Each shows one step; a tick marks the steps already done. */
+function wsTabs(id, active, done, next) {
+  return h('nav', { class: 'ws-tabs', 'aria-label': t('ws.tabsLabel') }, WS_TABS.map(([k, ic], n) =>
+    h('a', { class: 'ws-tab' + (k === active ? ' on' : '') + (done[k] ? ' done' : '') + (next === k ? ' next' : ''), href: `#/ideas/${id}/${k}`, 'aria-current': k === active ? 'page' : null },
+      h('span', { class: 'ws-tab-dot', 'aria-hidden': 'true' }, done[k] ? '✓' : String(n + 1)),
+      h('span', { class: 'ws-tab-name' }, t('ws.tab.' + k)),
+      done[k] ? h('span', { class: 'sr-only' }, t('ws.j.doneSr')) : null)));
+}
+/** One sentence and one button: what to do now. */
+function nextStepBox(id, step, active) {
+  const go = step.tab && step.tab !== active ? h('a', { class: 'btn primary', href: `#/ideas/${id}/${step.tab}` }, t('ws.next.go.' + step.tab), icon('arrow-right')) : null;
+  return h('div', { class: 'next-box' + (step.key === 'allSet' ? ' all-set' : '') },
+    h('span', { class: 'next-ic' }, icon(step.key === 'allSet' ? 'circle-check' : step.key === 'running' ? 'clock' : 'sparkles')),
+    h('div', { class: 'next-text' }, h('span', { class: 'next-label' }, t(step.key === 'allSet' ? 'ws.next.labelDone' : 'ws.next.label')), h('p', null, t('ws.next.' + step.key))),
+    go);
 }
 
-async function workspaceView(id) {
-  shell(loading(), 'dash');
-  const [{ idea }, { analyses }, { usage }, { ideas: all }] = await Promise.all([api('GET', '/ideas/' + id), api('GET', `/ideas/${id}/analyses`), api('GET', '/usage'), api('GET', '/ideas')]);
+async function workspaceView(id, tab = null) {
+  if (state.wsId !== id) shell(loading(), 'dash');
+  state.wsId = id;
+  const [{ idea }, { analyses }, { usage }, { ideas: all }, bp, nums] = await Promise.all([api('GET', '/ideas/' + id), api('GET', `/ideas/${id}/analyses`), api('GET', '/usage'), api('GET', '/ideas'),
+    api('GET', `/ideas/${id}/business-plan`), api('GET', `/ideas/${id}/numbers`)]);
   const sum = all.find((i) => i.id === id) || {};
   const L = sum.latest;
   const err = h('div');
@@ -566,15 +575,11 @@ async function workspaceView(id) {
           h('td', null, a.outputLanguage.toUpperCase(), a.provider === 'mock' ? ' · mock' : ''),
           h('td', null, h('a', { href: `#/analyses/${a.id}` }, t('ws.open'))))))))
     : h('p', { class: 'muted' }, t('ws.noHistory'));
-  shell(h('div', { class: 'stack' },
-    pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [idea.title]], title: idea.title, sub: h('span', { class: 'priv' }, icon('eye'), t('ws.private')),
-      actions: [h('a', { class: 'btn', href: `#/ideas/${id}/edit` }, icon('pencil'), t('ws.edit')),
-        h('button', { class: 'danger', onclick: async () => {
-          if (!confirm(t('ws.deleteConfirm'))) return;
-          err.replaceChildren();
-          try { await api('DELETE', '/ideas/' + id); location.hash = '#/'; } catch (ex) { err.append(alertBox('error', errText(ex))); }
-        } }, icon('trash-2'), t('ws.delete'))] }),
-    journey(sum, analyses),
+  const hasAnalysis = analyses.some((a) => a.status === 'completed');
+  const step = nextStep(sum, analyses, { hasPlan: bp.plan?.status === 'completed', hasNumbers: !!nums.numbers?.price });
+  const active = WS_TABS.some(([k]) => k === tab) ? tab : step.tab || 'analysis';
+  const done = { analysis: !!L, plan: bp.plan?.status === 'completed', test: sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal, numbers: !!nums.numbers?.price, watch: !!sum.watching };
+  const analysisTab = () => [
     L ? h('div', { class: 'ws-top' },
       h('div', { class: 'card latest' },
         secHead('gauge', t('ws.latest'), fmtDate(L.createdAt), 'indigo'),
@@ -591,23 +596,31 @@ async function workspaceView(id) {
           h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn),
         h('details', { class: 'card details-card' }, h('summary', null, secHead('lightbulb', t('ws.details'), null, 'amber')), details)))
     : h('div', { class: 'grid cols-2' },
-      h('div', { class: 'card' }, secHead('lightbulb', t('ws.details'), null, 'amber'), details),
       h('div', { class: 'card run-first' }, secHead('sparkles', t('ws.run'), t('ws.runFirstText'), 'indigo'), err,
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
-        h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn)),
-    businessPlanCard(id, analyses.some((a) => a.status === 'completed')),
-    stressCard(id, idea, L, usage),
-    validationCard(id, analyses.some((a) => a.status === 'completed'), idea),
-    nextStepsCard(id, analyses.some((a) => a.status === 'completed')),
-    watchCard(id),
-    h('div', { class: 'card' }, secHead('clock', t('ws.history'), null, 'slate'), history)), 'dash');
-  // coming from "Start testing these" on an analysis: jump to the checklist
-  let jump = false;
-  try { jump = !!sessionStorage.getItem('nexora.scrollValidate'); sessionStorage.removeItem('nexora.scrollValidate'); } catch { /* storage unavailable */ }
-  if (jump) document.getElementById('validate')?.scrollIntoView({ behavior: 'smooth' });
-  let toNext = false;
-  try { toNext = !!sessionStorage.getItem('nexora.scrollNext'); sessionStorage.removeItem('nexora.scrollNext'); } catch { /* storage unavailable */ }
-  if (toNext) setTimeout(() => document.getElementById('next')?.scrollIntoView({ behavior: 'smooth' }), 400);
+        h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn),
+      h('div', { class: 'card' }, secHead('lightbulb', t('ws.details'), null, 'amber'), details)),
+    analyses.length ? h('details', { class: 'card details-card' }, h('summary', null, secHead('clock', t('ws.history'), t('ws.historyCount', { n: analyses.length }), 'slate')), history) : null,
+  ];
+  const tabs = {
+    analysis: analysisTab,
+    plan: () => [businessPlanCard(id, hasAnalysis), h('div', { class: 'card' }, customerPlanSection(id, hasAnalysis))],
+    test: () => [validationCard(id, hasAnalysis, idea), stressCard(id, idea, L, usage)],
+    numbers: () => [h('div', { class: 'card next-steps', id: 'next' }, calculatorSection(id))],
+    watch: () => [watchCard(id)],
+  };
+  shell(h('div', { class: 'stack' },
+    pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [idea.title]], title: idea.title, sub: h('span', { class: 'priv' }, icon('eye'), t('ws.private')),
+      actions: [h('a', { class: 'btn', href: `#/ideas/${id}/edit` }, icon('pencil'), t('ws.edit')),
+        h('button', { class: 'danger', onclick: async () => {
+          if (!confirm(t('ws.deleteConfirm'))) return;
+          err.replaceChildren();
+          try { await api('DELETE', '/ideas/' + id); location.hash = '#/'; } catch (ex) { err.append(alertBox('error', errText(ex))); }
+        } }, icon('trash-2'), t('ws.delete'))] }),
+    nextStepBox(id, step, active),
+    wsTabs(id, active, done, step.tab),
+    h('div', { class: 'stack ws-pane' }, tabs[active]())), 'dash');
+  if (analyses.some((a) => a.status === 'queued' || a.status === 'running')) state.pollTimer = setTimeout(render, 2500);
 }
 
 
@@ -1112,7 +1125,10 @@ function calculatorSection(ideaId) {
         oninput: () => { inputs[k] = inp.value === '' ? 0 : Number(inp.value); draw(); save(); } });
       return h('div', { class: 'field' }, h('label', { for: 'calc-' + k }, t(label)), inp, help ? h('div', { class: 'help' }, t(help)) : null);
     });
-    return h('div', { class: 'calc-grid' }, h('div', { class: 'field' }, h('label', null, t('ns.calc.currency')), cur), fields);
+    const ADV = ['fixedAssets', 'growthYearlyPct', 'taxPct'];
+    const basic = fields.filter((_, i) => !ADV.includes(CALC_FIELDS[i][0])), adv = fields.filter((_, i) => ADV.includes(CALC_FIELDS[i][0]));
+    return h('div', null, h('div', { class: 'calc-grid' }, h('div', { class: 'field' }, h('label', null, t('ns.calc.currency')), cur), basic),
+      h('details', { class: 'calc-more' }, h('summary', null, t('ns.calc.more')), h('div', { class: 'calc-grid' }, adv)));
   };
   root.append(loading());
   api('GET', `/ideas/${ideaId}/numbers`).then(({ numbers }) => {
@@ -1138,11 +1154,12 @@ function businessPlanView(p, ideaId) {
       const { numbers } = await api('GET', `/ideas/${ideaId}/numbers`);
       if (numbers?.price && !confirm(t('bp.useConfirm'))) return;
       await api('PUT', `/ideas/${ideaId}/numbers`, { ...inputsFromPlan(p.numbers), taxPct: numbers?.taxPct ?? 0 });
-      try { sessionStorage.setItem('nexora.scrollNext', '1'); } catch { /* storage unavailable */ }
-      render();
+      location.hash = `#/ideas/${ideaId}/numbers`;
     } catch (ex) { useErr.append(alertBox('error', errText(ex))); }
   } }, icon('calculator'), t('bp.useNumbers'));
   const sum = p.executiveSummary;
+  // the decision and the summary are always shown; the rest opens on request
+  const acc = (ic, title, right, ...body) => h('details', { class: 'bp-acc' }, h('summary', null, icon(ic), h('span', null, title), right), h('div', { class: 'bp-acc-body' }, body));
   return h('div', { class: 'bp' },
     h('div', { class: 'bp-decision ' + VERDICT_KIND[p.decision.verdict] },
       h('div', { class: 'bp-verdict' }, h('span', { class: 'r-label' }, t('bp.decision')), h('strong', null, t('bp.verdict.' + p.decision.verdict))),
@@ -1154,27 +1171,28 @@ function businessPlanView(p, ideaId) {
     h('div', { class: 'bp-sum' }, [['problem', sum.problem], ['solution', sum.solution], ['customers', sum.customers], ['businessModel', sum.businessModel], ['edge', sum.edge], ['nextMilestone', sum.nextMilestone]]
       .map(([k, v]) => h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('bp.sum.' + k)), h('p', null, v)))),
 
-    h('h4', { class: 'bp-h' }, icon('compass'), t('bp.strategy')),
+    acc('compass', t('bp.strategy'), null,
     h('div', { class: 'grid cols-2 tight' },
       h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('bp.shortTerm')), h('ol', { class: 'plan-steps' }, p.strategy.shortTerm.map((x) => h('li', null, x)))),
-      h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('bp.longTerm')), h('ol', { class: 'plan-steps' }, p.strategy.longTerm.map((x) => h('li', null, x))))),
+      h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('bp.longTerm')), h('ol', { class: 'plan-steps' }, p.strategy.longTerm.map((x) => h('li', null, x)))))),
 
-    h('h4', { class: 'bp-h' }, icon('gauge'), t('bp.scorecard'), h('span', { class: 'bp-avg' }, t('bp.avg', { n: avg.toFixed(1) }))),
+    acc('gauge', t('bp.scorecard'), h('span', { class: 'bp-avg' }, t('bp.avg', { n: avg.toFixed(1) })),
     h('div', { class: 'bp-score-groups' }, SCORE_GROUPS.map(([g, factors]) => h('div', { class: 'plan-box bp-score-group' },
       h('p', { class: 'r-label' }, t('bp.group.' + g)),
       factors.map((f) => { const x = scoreOf(f); return h('div', { class: 'bp-score' },
-        h('div', { class: 'bp-score-top' }, h('span', null, t('bp.factor.' + f)), h('b', { class: 'num' }, `${x.score}/10`)), bar(x.score * 10), h('p', { class: 'muted small' }, x.note)); })))),
+        h('div', { class: 'bp-score-top' }, h('span', null, t('bp.factor.' + f)), h('b', { class: 'num' }, `${x.score}/10`)), bar(x.score * 10), h('p', { class: 'muted small' }, x.note)); }))))),
 
+    acc('users', t('bp.contactsAndResources'), null,
     h('div', { class: 'grid cols-2 tight bp-two' },
-      h('div', null, h('h4', { class: 'bp-h' }, icon('users'), t('bp.contacts')),
+      h('div', null, h('p', { class: 'r-label' }, t('bp.contacts')),
         h('ol', { class: 'plan-channels' }, p.contacts.map((c) => h('li', null, h('strong', null, c.who), h('p', { class: 'muted' }, c.why), h('p', null, c.how))))),
-      h('div', null, h('h4', { class: 'bp-h' }, icon('layers'), t('bp.resources')),
+      h('div', null,
         h('p', { class: 'r-label' }, t('bp.people')),
         h('ul', { class: 'bp-list' }, p.resources.people.map((x) => h('li', null, h('strong', null, x.role), ' · ', h('span', { class: 'muted' }, x.when), h('p', null, x.why)))),
         h('p', { class: 'r-label' }, t('bp.materials')),
-        h('ul', { class: 'bp-list' }, p.resources.materials.map((x) => h('li', null, h('strong', null, x.item), h('p', null, x.why)))))),
+        h('ul', { class: 'bp-list' }, p.resources.materials.map((x) => h('li', null, h('strong', null, x.item), h('p', null, x.why))))))),
 
-    h('h4', { class: 'bp-h' }, icon('wallet'), t('bp.numbers')),
+    acc('wallet', t('bp.numbers'), null,
     h('div', { class: 'lp-stats four' },
       [['bp.n.price', money(p.numbers.price)], ['bp.n.unitCost', money(p.numbers.unitCost)], ['bp.n.sales', String(p.numbers.salesFirstMonth)], ['bp.n.fixed', money(p.numbers.fixedMonthly)]]
         .map(([k, v]) => h('div', { class: 'lp-stat' }, h('span', { class: 'l' }, t(k)), h('span', { class: 'n' }, v)))),
@@ -1184,7 +1202,7 @@ function businessPlanView(p, ideaId) {
       h('tfoot', null, h('tr', null, h('td', { colspan: 2 }, t('bp.total')), h('td', { class: 'r num' }, money(p.numbers.startupItems.reduce((s, i) => s + i.amount, 0))))))),
     h('p', { class: 'r-label' }, t('bp.assumptions')),
     h('ul', { class: 'plan-warn' }, p.numbers.assumptions.map((a) => h('li', null, a))),
-    h('div', { class: 'wt-controls' }, useBtn, h('span', { class: 'muted small' }, t('bp.useHelp'))), useErr);
+    h('div', { class: 'wt-controls' }, useBtn, h('span', { class: 'muted small' }, t('bp.useHelp'))), useErr));
 }
 
 function businessPlanCard(ideaId, hasAnalysis) {
@@ -1240,6 +1258,7 @@ function financialPlan(inputs, money) {
       tile(t('fp.capital'), money(s.capital), t('fp.buffer', { v: money(s.safetyBuffer) })),
       tile(t('fp.breakEven'), s.breakEvenMonth ? t('ns.calc.month', { n: s.breakEvenMonth }) : '–', s.breakEvenMonth ? t('fp.breakEvenSub') : t('fp.notIn5')),
       tile(t('fp.net5'), money(s.totalNetIncome), t('fp.net5Sub'))),
+    h('details', { class: 'calc-table fp-more' }, h('summary', null, t('fp.showAll')),
     h('p', { class: 'r-label chart-title' }, t('fp.chartTitle')),
     cashChart(s.months.map((m) => ({ month: m.month, cash: m.cash, profit: m.operating })), money, t('fp.chartLabel')),
     table(t('fp.pl'), [
@@ -1251,16 +1270,10 @@ function financialPlan(inputs, money) {
       row('fp.cfNet', (y) => y.cashFlow.net, 'sub'), row('fp.cfEnd', (y) => y.cashFlow.endCash, 'total')]),
     table(t('fp.bs'), [
       row('fp.bsCash', (y) => y.balance.cash), row('fp.bsAssets', (y) => y.balance.fixedAssets), row('fp.bsTotalAssets', (y) => y.balance.totalAssets, 'sub'),
-      row('fp.bsCapital', (y) => y.balance.capital), row('fp.bsRetained', (y) => y.balance.retained), row('fp.bsEquity', (y) => y.balance.totalEquity, 'total')]),
+      row('fp.bsCapital', (y) => y.balance.capital), row('fp.bsRetained', (y) => y.balance.retained), row('fp.bsEquity', (y) => y.balance.totalEquity, 'total')])),
     h('p', { class: 'help' }, t('fp.honest')));
 }
 
-function nextStepsCard(ideaId, hasAnalysis) {
-  return h('div', { class: 'card next-steps', id: 'next' },
-    h('div', { class: 'val-head' }, secHead('rocket', t('ns.title'), t('ns.intro'), 'amber')),
-    customerPlanSection(ideaId, hasAnalysis),
-    calculatorSection(ideaId));
-}
 
 const LABEL_KIND = { verified: 'ok', sourced: 'ok', assumed: 'warn', missing: 'neutral' };
 // Only http(s) links are ever rendered, and they open in a new tab without access to this page.
@@ -1305,8 +1318,7 @@ async function analysisView(id) {
   const plan = a.result.validationPlan || (a.result.questionsToValidate || []).map((question) => ({ question, action: '' }));
   const startBtn = plan.length ? h('button', { class: 'primary small-btn', onclick: async () => {
     try { await api('POST', `/ideas/${a.ideaId}/checks/from-analysis`); } catch { /* already there or none: the workspace shows the state */ }
-    try { sessionStorage.setItem('nexora.scrollValidate', '1'); } catch {}
-    location.hash = `#/ideas/${a.ideaId}`;
+    location.hash = `#/ideas/${a.ideaId}/test`;
   } }, t('an.startValidating')) : null;
   const sources = a.result.sources || [];
   shell(h('div', { class: 'stack' },
@@ -2030,6 +2042,7 @@ async function render() {
   clearTimeout(state.pollTimer);
   state.epoch = (state.epoch || 0) + 1;
   const hash = location.hash || '#/';
+  if (!/^#\/ideas\/[\w-]+(\/[a-z]+)?$/.test(hash)) state.wsId = null;
   try {
     const report = /^#\/r\/([\w-]+)$/.exec(hash);
     if (report) return await sharedReportView(report[1]);
@@ -2055,7 +2068,7 @@ async function render() {
     if (hash === '#/' || hash === '') return await dashboardView();
     if (hash === '#/ideas/new') return await newIdeaView();
     if ((m = /^#\/ideas\/([\w-]+)\/edit$/.exec(hash))) return await ideaFormView(m[1]);
-    if ((m = /^#\/ideas\/([\w-]+)$/.exec(hash))) return await workspaceView(m[1]);
+    if ((m = /^#\/ideas\/([\w-]+)(?:\/(analysis|plan|test|numbers|watch))?$/.exec(hash))) return await workspaceView(m[1], m[2] || null);
     if ((m = /^#\/analyses\/([\w-]+)$/.exec(hash))) return await analysisView(m[1]);
     if ((m = /^#\/grill\/([\w-]+)$/.exec(hash))) return await grillView(m[1]);
     if (hash === '#/battle') return await battleView();
