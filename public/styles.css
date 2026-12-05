@@ -1176,3 +1176,17 @@ body.in-app:has(main.app-content) { background: var(--canvas); }
 .details-card > summary::after { content: ""; width: 9px; height: 9px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg) translateY(-3px); transition: transform .2s var(--ease); flex: none; }
 .details-card[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
 .new-idea .pg-head { margin-bottom: 1.25rem; }
+
+/* privacy notice */
+.pv-public { padding: clamp(2.5rem, 6vw, 4.5rem) 1.5rem 5rem; }
+.privacy { max-width: 760px; margin-inline: auto; }
+.pv-summary { background: var(--primary-soft); border-color: #d9ddfd; }
+.pv-summary p { margin: 0; }
+.pv-summary p + p, .pv-summary ul { margin-top: .6rem; }
+.pv-summary ul { margin-bottom: 0; padding-inline-start: 1.2rem; }
+.pv-body { color: var(--text); line-height: 1.65; font-size: .95rem; }
+.pv-body p { margin: 0; }
+.pv-body p + p, .pv-body ul, .pv-body ul + p { margin-top: .7rem; }
+.pv-body ul { padding-inline-start: 1.2rem; margin-bottom: 0; }
+.pv-body li + li { margin-top: .3rem; }
+.pv-sec { scroll-margin-top: 1.5rem; }

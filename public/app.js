@@ -150,7 +150,8 @@ function shell(content, active) {
       h('span', { class: 'sb-label' }, t('sb.more')),
       item('#/home', 'house', t('nav.home'), 'home'),
       item('#/pricing', 'tag', t('nav.pricing'), 'pricing'),
-      item('#/account', 'settings', t('nav.account'), 'account')),
+      item('#/account', 'settings', t('nav.account'), 'account'),
+      item('#/privacy', 'shield-alert', t('nav.privacy'), 'privacy')),
     h('div', { class: 'sb-bottom' },
       creditsCard(),
       h('div', { class: 'sb-user' },
@@ -205,7 +206,7 @@ function authView(mode) {
     form,
     h('p', { class: 'switch' }, t(mode === 'login' ? 'auth.switchPrompt.login' : 'auth.switchPrompt.register'), ' ',
       h('a', { href: mode === 'login' ? '#/register' : '#/login' }, t(mode === 'login' ? 'auth.switchToRegister' : 'auth.switchToLogin'))),
-    h('p', { class: 'fineprint' }, t('auth.privacy'))), mode);
+    h('p', { class: 'fineprint' }, t('auth.privacy'), ' ', h('a', { href: '#/privacy' }, t('privacy.readMore')))), mode);
 }
 
 /** The two-column sign-in layout: a form on the left, the product on the right. */
@@ -311,7 +312,7 @@ function accountView() {
   shell(h('div', { class: 'stack narrow' },
     pageHead({ crumbs: [[t('nav.dashboard'), '#/'], [t('acct.title')]], title: t('acct.title'), sub: t('acct.signedInAs', { email: state.user.email }) }),
     section('settings', 'indigo', t('acct.pw.title'), null, pwForm),
-    section('file-text', 'sky', t('acct.data.title'), t('acct.data.text'), h('a', { class: 'btn', href: '/api/v1/me/export', download: '' }, icon('file-text'), t('acct.data.button'))),
+    section('file-text', 'sky', t('acct.data.title'), t('acct.data.text'), h('a', { class: 'btn', href: '/api/v1/me/export', download: '' }, icon('file-text'), t('acct.data.button')), ' ', h('a', { class: 'btn', href: '#/privacy' }, icon('shield-alert'), t('nav.privacy'))),
     section('trash-2', 'rose', t('acct.del.title'), t('acct.del.text'), delForm)), 'account');
 }
 
@@ -792,7 +793,7 @@ async function publicSurveyView(token) {
   s.questions.map((q, i) => h('div', { class: 'field' }, h('label', { for: 'q' + i }, h('span', { class: 'ps-n' }, String(i + 1)), q), boxes[i])),
   trap, err,
   h('button', { class: 'primary block', type: 'submit' }, t('sv.public.send')),
-  h('p', { class: 'ps-note muted' }, t('sv.public.privacy')));
+  h('p', { class: 'ps-note muted' }, t('sv.public.privacy'), ' ', h('a', { href: '#/privacy', target: '_blank', rel: 'noopener' }, t('nav.privacy'))));
   frame(h('h1', null, t('sv.public.title')), h('p', { class: 'ps-intro' }, s.intro || t('sv.public.intro')), s.intro ? h('p', { class: 'muted small' }, t('sv.public.anonymous')) : null, form);
 }
 
@@ -904,7 +905,7 @@ async function publicLandingView(token) {
     } },
     h('label', { for: 'lp-email', class: 'r-label' }, t('lp.public.emailLabel')),
     h('div', { class: 'lpp-row' }, email, h('button', { class: 'primary', type: 'submit' }, t('lp.public.notify'))),
-    h('label', { class: 'lpp-consent' }, consent, h('span', null, t('lp.public.consent'))),
+    h('label', { class: 'lpp-consent' }, consent, h('span', null, t('lp.public.consent'), ' ', h('a', { href: '#/privacy', target: '_blank', rel: 'noopener' }, t('nav.privacy')))),
     trap, err);
     action.replaceChildren(h('div', { class: 'lpp-notice', role: 'status' }, h('h2', null, t('lp.public.soon')), h('p', null, t('lp.public.soonText'))), form);
     email.focus();
@@ -1390,7 +1391,7 @@ function homeView() {
       h('div', { class: 'final' }, h('h2', null, t('home.final.title')), h('p', null, t('home.final.text')), ctas()))),
 
     h('footer', { class: 'home-foot' }, h('div', { class: 'wrap' },
-      h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', { class: 'foot-links' }, h('a', { href: '#/pricing' }, t('nav.pricing')), h('span', null, t('home.foot.note')))))), 'home');
+      h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', { class: 'foot-links' }, h('a', { href: '#/pricing' }, t('nav.pricing')), h('a', { href: '#/privacy' }, t('nav.privacy')), h('span', null, t('home.foot.note')))))), 'home');
   revealOnScroll(document.querySelectorAll('.home .feature, .home .how-step, .home .sec-head, .home .final, .home .faq-list, .home .stat'));
 }
 
@@ -1854,6 +1855,38 @@ async function pricingView() {
   shell(page, state.user ? 'pricing' : 'pricing');
 }
 
+// ---------- privacy notice ----------
+/** Who runs Nexora and how to reach them. Fill these in before launch; until then the page shows a visible placeholder. */
+const PRIVACY_OWNER = { name: '', email: '' };
+/** Date of the last change to the privacy text (YYYY-MM-DD). Update it whenever the text in the locale files changes. */
+const PRIVACY_UPDATED = '2026-12-05';
+const PRIVACY_SECTIONS = [
+  ['who', 'user', 'indigo'], ['what', 'layers', 'sky'], ['not', 'shield-alert', 'green'], ['why', 'target', 'indigo'],
+  ['others', 'globe', 'amber'], ['storage', 'settings', 'sky'], ['keep', 'clock', 'indigo'], ['rights', 'scale', 'green'],
+  ['security', 'check', 'sky'], ['children', 'users', 'amber'], ['changes', 'refresh-cw', 'indigo'],
+];
+/** Turns locale text into paragraphs and bullet lists: one paragraph per line, lines starting with "- " become list items. */
+function richText(text) {
+  const out = [];
+  let list = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('- ')) { if (!list) out.push(list = h('ul', null)); list.append(h('li', null, line.slice(2))); }
+    else if (line.trim()) { list = null; out.push(h('p', null, line)); }
+  }
+  return out;
+}
+function privacyView() {
+  const placeholder = t('privacy.placeholder');
+  const vars = { name: PRIVACY_OWNER.name || placeholder, email: PRIVACY_OWNER.email || placeholder };
+  const page = h('div', { class: 'stack narrow privacy' + (state.user ? '' : ' wrap pv-public') },
+    pageHead({ eyebrow: t('privacy.eyebrow'), title: t('privacy.title'), sub: t('privacy.updated', { date: fmtDay(PRIVACY_UPDATED + 'T12:00:00Z') }) }),
+    h('section', { class: 'card pv-summary' }, richText(t('privacy.summary'))),
+    PRIVACY_SECTIONS.map(([key, ic, tone]) => h('section', { class: 'card pv-sec', id: 'pv-' + key },
+      secHead(ic, t(`privacy.${key}.title`), null, tone), h('div', { class: 'pv-body' }, richText(t(`privacy.${key}.text`, vars))))));
+  shell(page, 'privacy');
+  window.scrollTo(0, 0);
+}
+
 // ---------- router ----------
 async function render() {
   clearTimeout(state.pollTimer);
@@ -1867,6 +1900,7 @@ async function render() {
     const landing = /^#\/l\/([\w-]+)$/.exec(hash);
     if (landing) return await publicLandingView(landing[1]);
     if (hash === '#/pricing') return await pricingView();
+    if (hash === '#/privacy') return privacyView();
     const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);
     if (reset) return resetView(decodeURIComponent(reset[1]));
     if (!state.user) {
