@@ -29,6 +29,9 @@ export function createMockProvider(opts: { delayMs?: number } = {}): AiProvider 
       } else if (req.task === 'pivots') {
         if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
         text = JSON.stringify(samplePivots(req.language === 'tr' ? 'tr' : 'en'));
+      } else if (req.task === 'business-plan') {
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+        text = JSON.stringify(sampleBusinessPlan(req.language === 'tr' ? 'tr' : 'en'));
       } else if (req.task === 'customer-plan') {
         if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
         text = JSON.stringify(samplePlan(req.language === 'tr' ? 'tr' : 'en'));
@@ -124,6 +127,27 @@ function samplePlan(lang: 'en' | 'tr') {
     offer: { price: tr ? 'Örnek fiyat' : 'Sample price', why: p(1) },
     first_week: [1, 2, 3].map(p),
     warning_signs: [1, 2].map(p),
+  };
+}
+
+/** Sample business plan in the shape of BUSINESS_PLAN_JSON_SCHEMA. Numbers are round placeholders, not estimates. */
+function sampleBusinessPlan(lang: 'en' | 'tr') {
+  const tr = lang === 'tr';
+  const p = (k: string, n = 1) => (tr ? `Yer tutucu ${k} ${n} (mock sağlayıcı).` : `Placeholder ${k} ${n} (mock provider).`);
+  const factors = ['financial', 'moral', 'reputation', 'premises', 'fixed_assets', 'customers', 'sustainability'];
+  return {
+    decision: { verdict: 'go_if', reason: p(tr ? 'gerekçe' : 'reason'), conditions: [p(tr ? 'koşul' : 'condition', 1), p(tr ? 'koşul' : 'condition', 2)] },
+    clusters: ['it', 'c2c'],
+    executive_summary: { problem: p(tr ? 'sorun' : 'problem'), solution: p(tr ? 'çözüm' : 'solution'), customers: p(tr ? 'müşteriler' : 'customers'), business_model: p(tr ? 'gelir modeli' : 'business model'), edge: p(tr ? 'avantaj' : 'edge'), next_milestone: p(tr ? 'kilometre taşı' : 'milestone') },
+    strategy: { short_term: [1, 2, 3].map((n) => p(tr ? 'kısa vade' : 'short term', n)), long_term: [1, 2].map((n) => p(tr ? 'uzun vade' : 'long term', n)) },
+    contacts: [1, 2, 3].map((n) => ({ who: (tr ? 'Örnek kişi ' : 'Sample contact ') + n, why: p(tr ? 'neden' : 'why', n), how: p(tr ? 'nasıl' : 'how', n) })),
+    resources: { people: [1, 2].map((n) => ({ role: (tr ? 'Örnek rol ' : 'Sample role ') + n, when: tr ? 'İlk ay' : 'Month 1', why: p(tr ? 'neden' : 'why', n) })), materials: [1, 2].map((n) => ({ item: (tr ? 'Örnek malzeme ' : 'Sample item ') + n, why: p(tr ? 'neden' : 'why', n) })) },
+    scorecard: factors.map((factor, i) => ({ factor, score: 4 + (i % 5), note: p(tr ? 'not' : 'note', i + 1) })),
+    numbers: {
+      currency: tr ? 'TRY' : 'USD', price: tr ? 200 : 20, unit_cost: tr ? 60 : 6, sales_first_month: 30, growth_pct: 12, growth_yearly_pct: 25, fixed_monthly: tr ? 15000 : 1500,
+      startup_items: [{ item: tr ? 'Örnek ekipman' : 'Sample equipment', amount: tr ? 40000 : 4000, kind: 'asset' }, { item: tr ? 'Örnek kuruluş gideri' : 'Sample setup cost', amount: tr ? 20000 : 2000, kind: 'expense' }],
+      assumptions: [p(tr ? 'varsayım' : 'assumption', 1), p(tr ? 'varsayım' : 'assumption', 2)],
+    },
   };
 }
 

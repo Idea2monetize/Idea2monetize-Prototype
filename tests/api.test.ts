@@ -532,13 +532,13 @@ test('evidence update: the free update works even when the monthly credits are u
   } finally { await app.close(); }
 });
 
-test('database: migrations 2 to 6 (validation, surveys, shared reports, landing pages / watch / next steps, grill / pivots / Pro list) are applied', async () => {
+test('database: migrations 2 to 7 (validation, surveys, shared reports, landing pages / watch / next steps, grill / pivots / Pro list, business plans) are applied', async () => {
   const app = await startApp();
   try {
     const v = app.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number };
-    assert.equal(v.v, 6);
+    assert.equal(v.v, 7);
     const tables = (app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
-    for (const t of ['checks', 'evidence', 'surveys', 'survey_responses', 'report_shares', 'landing_pages', 'landing_signups', 'market_watches', 'watch_reports', 'customer_plans', 'idea_numbers', 'grill_sessions', 'pivot_sets', 'pro_interest']) assert.ok(tables.includes(t), t);
+    for (const t of ['checks', 'evidence', 'surveys', 'survey_responses', 'report_shares', 'landing_pages', 'landing_signups', 'market_watches', 'watch_reports', 'customer_plans', 'idea_numbers', 'grill_sessions', 'pivot_sets', 'pro_interest', 'business_plans']) assert.ok(tables.includes(t), t);
   } finally { await app.close(); }
 });
 

@@ -13,7 +13,7 @@ export interface Stats {
   sharedReports: { links: number; people: number; views: number };
   landingPages: { pages: number; visits: number; clicks: number; signups: number };
   marketWatch: { watching: number; reports30d: number; failed30d: number };
-  nextSteps: { customerPlans: number; calculators: number };
+  nextSteps: { customerPlans: number; businessPlans: number; calculators: number };
   advanced: { grillsStarted: number; grillsFinished: number; grillUsers: number; pivotSets: number; proInterest: number };
   aiCostThisMonthUsd: number | null;
   cohorts: { week: string; signups: number; analysed: number; returnedAfter7d: number }[];
@@ -91,6 +91,7 @@ export function computeStats(db: DatabaseSync, now: Date): Stats {
     },
     nextSteps: {
       customerPlans: n("SELECT COUNT(*) AS n FROM customer_plans WHERE status = 'completed'"),
+      businessPlans: n("SELECT COUNT(*) AS n FROM business_plans WHERE status = 'completed'"),
       calculators: n('SELECT COUNT(*) AS n FROM idea_numbers'),
     },
     advanced: {
@@ -142,7 +143,7 @@ export function formatStats(s: Stats): string {
     `Shared reports: ${s.sharedReports.links} links by ${s.sharedReports.people} people, opened ${s.sharedReports.views} times.`,
     `Landing pages: ${s.landingPages.pages}, ${s.landingPages.visits} visits, ${s.landingPages.clicks} button presses, ${s.landingPages.signups} emails left.`,
     `Market watch: ${s.marketWatch.watching} ideas watched; ${s.marketWatch.reports30d} weekly reports in 30 days (${s.marketWatch.failed30d} failed).`,
-    `Next steps: ${s.nextSteps.customerPlans} first-customers plans, ${s.nextSteps.calculators} ideas with cost/profit numbers.`,
+    `Next steps: ${s.nextSteps.customerPlans} first-customers plans, ${s.nextSteps.businessPlans} business plans, ${s.nextSteps.calculators} ideas with cost/profit numbers.`,
     `Investor grill: ${s.advanced.grillsStarted} started, ${s.advanced.grillsFinished} finished, by ${s.advanced.grillUsers} people. Pivot sets: ${s.advanced.pivotSets}.`,
     `Pro waiting list: ${s.advanced.proInterest} accounts pressed "Get Pro" (nobody was charged).`,
     `AI cost this month: ${s.aiCostThisMonthUsd === null ? 'unknown (set the AI_PRICE_* variables)' : '$' + s.aiCostThisMonthUsd.toFixed(2)}`,

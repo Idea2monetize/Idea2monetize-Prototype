@@ -22,6 +22,8 @@ import { WatchService } from './modules/watch/service.ts';
 import { watchRoutes } from './modules/watch/routes.ts';
 import { NextStepsService } from './modules/nextsteps/service.ts';
 import { nextStepsRoutes } from './modules/nextsteps/routes.ts';
+import { BusinessPlanService } from './modules/businessplan/service.ts';
+import { businessPlanRoutes } from './modules/businessplan/routes.ts';
 import { GrillService } from './modules/grill/service.ts';
 import { grillRoutes } from './modules/grill/routes.ts';
 import { PivotService } from './modules/pivots/service.ts';
@@ -63,7 +65,7 @@ export function createMailer(cfg: Config): Mailer {
 
 export interface App {
   server: Server; db: Db; cfg: Config; analysis: AnalysisService; usage: UsageService; provider: AiProvider;
-  watch: WatchService; nextSteps: NextStepsService; landing: LandingService; grill: GrillService; pivots: PivotService;
+  watch: WatchService; nextSteps: NextStepsService; landing: LandingService; grill: GrillService; pivots: PivotService; businessPlan: BusinessPlanService;
 }
 
 /** Composition root: the only place where modules are wired together. */
@@ -81,6 +83,8 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
   const watch = new WatchService(db, cfg, gateway, mailer);
   const nextSteps = new NextStepsService(db, cfg, gateway, validation);
   nextSteps.recoverInterrupted();
+  const businessPlan = new BusinessPlanService(db, gateway, validation);
+  businessPlan.recoverInterrupted();
   const grill = new GrillService(db, gateway, usage, validation);
   const pivots = new PivotService(db, gateway, usage);
   pivots.recoverInterrupted();
@@ -92,6 +96,7 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
     ...validationRoutes(validation, analysis, new SurveyService(db), landing),
     ...watchRoutes(watch),
     ...nextStepsRoutes(nextSteps),
+    ...businessPlanRoutes(businessPlan),
     ...grillRoutes(grill),
     ...pivotRoutes(pivots),
     ...pricingRoutes(new PricingService(db)),
@@ -99,7 +104,7 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
     ...sharingRoutes(new SharingService(db)),
   ];
   const handler = createHandler({ routes, identity, publicDir: join(ROOT, 'public'), maxRequestsPerMinute: cfg.limits.maxRequestsPerMinute, trustProxy: cfg.trustProxy });
-  return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider, watch, nextSteps, landing, grill, pivots };
+  return { server: createServer((req, res) => void handler(req, res)), db, cfg, analysis, usage, provider, watch, nextSteps, landing, grill, pivots, businessPlan };
 }
 
 export { loadConfig };

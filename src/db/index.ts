@@ -252,6 +252,24 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  // 7 (2026-12-05, approved by the founder): business plan (GO/NO-GO, executive summary, strategy, contacts, resources, scorecard, starting numbers).
+  // New table only. Free, one per finished analysis, like the first-customers plan.
+  `
+  CREATE TABLE business_plans (
+    id TEXT PRIMARY KEY,
+    analysis_id TEXT NOT NULL UNIQUE REFERENCES analyses(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,                   -- running | completed | failed
+    language TEXT NOT NULL,
+    result TEXT,                            -- JSON BusinessPlan
+    error_code TEXT,
+    provider TEXT,
+    cost_estimate REAL,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE INDEX idx_business_plans_user ON business_plans(user_id, created_at);
+  `,
 ];
 
 export function openDb(path: string): Db {

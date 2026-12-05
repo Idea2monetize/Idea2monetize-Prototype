@@ -1,6 +1,6 @@
 // Web UI for the prototype. Talks to the same /api/v1 JSON API a future mobile app will use.
 // Safety rule: user and AI text is only ever inserted with textContent (via h()), never as HTML.
-import { project, CURRENCIES, DEFAULT_INPUTS } from './calc.js';
+import { project, statements, inputsFromPlan, CURRENCIES, DEFAULT_INPUTS } from './calc.js';
 import { ICONS } from './icons.js';
 
 const LOCALES = ['en', 'tr'];
@@ -595,6 +595,7 @@ async function workspaceView(id) {
       h('div', { class: 'card run-first' }, secHead('sparkles', t('ws.run'), t('ws.runFirstText'), 'indigo'), err,
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
         h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn)),
+    businessPlanCard(id, analyses.some((a) => a.status === 'completed')),
     stressCard(id, idea, L, usage),
     validationCard(id, analyses.some((a) => a.status === 'completed'), idea),
     nextStepsCard(id, analyses.some((a) => a.status === 'completed')),
@@ -604,6 +605,9 @@ async function workspaceView(id) {
   let jump = false;
   try { jump = !!sessionStorage.getItem('nexora.scrollValidate'); sessionStorage.removeItem('nexora.scrollValidate'); } catch { /* storage unavailable */ }
   if (jump) document.getElementById('validate')?.scrollIntoView({ behavior: 'smooth' });
+  let toNext = false;
+  try { toNext = !!sessionStorage.getItem('nexora.scrollNext'); sessionStorage.removeItem('nexora.scrollNext'); } catch { /* storage unavailable */ }
+  if (toNext) setTimeout(() => document.getElementById('next')?.scrollIntoView({ behavior: 'smooth' }), 400);
 }
 
 
@@ -1027,10 +1031,11 @@ function customerPlanSection(ideaId, hasAnalysis) {
 }
 
 const CALC_FIELDS = [['price', 'ns.calc.price', 'ns.calc.priceHelp'], ['unitCost', 'ns.calc.unitCost', 'ns.calc.unitCostHelp'], ['salesFirstMonth', 'ns.calc.sales', null],
-  ['growthPct', 'ns.calc.growth', 'ns.calc.growthHelp'], ['fixedMonthly', 'ns.calc.fixed', 'ns.calc.fixedHelp'], ['startupCost', 'ns.calc.startup', 'ns.calc.startupHelp']];
+  ['growthPct', 'ns.calc.growth', 'ns.calc.growthHelp'], ['fixedMonthly', 'ns.calc.fixed', 'ns.calc.fixedHelp'], ['startupCost', 'ns.calc.startup', 'ns.calc.startupHelp'],
+  ['fixedAssets', 'ns.calc.assets', 'ns.calc.assetsHelp'], ['growthYearlyPct', 'ns.calc.growthYearly', 'ns.calc.growthYearlyHelp'], ['taxPct', 'ns.calc.tax', 'ns.calc.taxHelp']];
 
 /** Cash position at the end of each month: one series, bars above/below a zero line, hover/focus tooltip, table view. */
-function cashChart(rows, money) {
+function cashChart(rows, money, label = t('ns.calc.chartLabel')) {
   const W = 600, H = 200, pad = { t: 12, b: 26, l: 8, r: 8 };
   const vals = rows.map((r) => r.cash);
   const max = Math.max(0, ...vals), min = Math.min(0, ...vals);
@@ -1040,7 +1045,7 @@ function cashChart(rows, money) {
   const bw = Math.max(6, Math.min(28, slot - 8));
   const ns = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cash-svg', role: 'img', 'aria-label': t('ns.calc.chartLabel') });
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cash-svg', role: 'img', 'aria-label': label });
   const tip = h('div', { class: 'chart-tip', hidden: true });
   const wrap = h('div', { class: 'cash-chart' }, svg, tip);
   svg.append(el('line', { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: 'zero' }));
@@ -1062,7 +1067,7 @@ function cashChart(rows, money) {
     hit.addEventListener('mouseenter', show); hit.addEventListener('focus', show);
     hit.addEventListener('mouseleave', () => { tip.hidden = true; }); hit.addEventListener('blur', () => { tip.hidden = true; });
     svg.append(hit);
-    if (i % 2 === 0 || rows.length <= 8) { const lab = el('text', { x: pad.l + (i + 0.5) * slot, y: H - 8, class: 'axis' }); lab.textContent = String(r.month); svg.append(lab); }
+    if (rows.length > 24 ? r.month % 12 === 0 : i % 2 === 0 || rows.length <= 8) { const lab = el('text', { x: pad.l + (i + 0.5) * slot, y: H - 8, class: 'axis' }); lab.textContent = String(r.month); svg.append(lab); }
   });
   return wrap;
 }
@@ -1089,7 +1094,8 @@ function calculatorSection(ideaId) {
         h('div', { class: 'table-wrap' }, h('table', null,
           h('thead', null, h('tr', null, ['ns.calc.th.month', 'ns.calc.th.sales', 'ns.calc.th.revenue', 'ns.calc.th.costs', 'ns.calc.th.profit', 'ns.calc.th.cash'].map((k) => h('th', null, t(k))))),
           h('tbody', null, p.rows.map((r) => h('tr', null, h('td', null, r.month), h('td', null, r.sales), h('td', null, money(r.revenue)), h('td', null, money(r.costs)), h('td', { class: r.profit < 0 ? 'neg' : '' }, money(r.profit)), h('td', { class: r.cash < 0 ? 'neg' : '' }, money(r.cash)))))))),
-      h('p', { class: 'help' }, t('ns.calc.honest')));
+      h('p', { class: 'help' }, t('ns.calc.honest')),
+      financialPlan(inputs, money));
   };
   const save = () => {
     clearTimeout(saveTimer);
@@ -1102,7 +1108,7 @@ function calculatorSection(ideaId) {
     inputs = { ...v };
     const cur = h('select', { 'aria-label': t('ns.calc.currency'), onchange: () => { inputs.currency = cur.value; draw(); save(); } }, CURRENCIES.map((c) => h('option', { value: c, selected: c === v.currency }, c)));
     const fields = CALC_FIELDS.map(([k, label, help]) => {
-      const inp = h('input', { type: 'number', inputmode: 'decimal', min: k === 'growthPct' ? -50 : 0, step: 'any', value: v[k] || v[k] === 0 && k === 'growthPct' ? String(v[k]) : '', id: 'calc-' + k,
+      const inp = h('input', { type: 'number', inputmode: 'decimal', min: k === 'growthPct' || k === 'growthYearlyPct' ? -50 : 0, step: 'any', value: v[k] || v[k] === 0 && (k === 'growthPct' || k === 'growthYearlyPct') ? String(v[k]) : '', id: 'calc-' + k,
         oninput: () => { inputs[k] = inp.value === '' ? 0 : Number(inp.value); draw(); save(); } });
       return h('div', { class: 'field' }, h('label', { for: 'calc-' + k }, t(label)), inp, help ? h('div', { class: 'help' }, t(help)) : null);
     });
@@ -1115,6 +1121,138 @@ function calculatorSection(ideaId) {
     draw();
   }).catch((ex) => root.replaceChildren(alertBox('error', errText(ex))));
   return root;
+}
+
+// ---------- business plan: GO / NO GO, summary, strategy, contacts, resources, scorecard, starting numbers ----------
+const VERDICT_KIND = { go: 'ok', go_if: 'warn', no_go: 'bad' };
+const SCORE_GROUPS = [['financial', ['financial']], ['intangible', ['moral', 'reputation']], ['tangible', ['premises', 'fixed_assets', 'customers', 'sustainability']]];
+
+function businessPlanView(p, ideaId) {
+  const scoreOf = (f) => p.scorecard.find((x) => x.factor === f);
+  const avg = p.scorecard.reduce((s, x) => s + x.score, 0) / p.scorecard.length;
+  const money = (v) => new Intl.NumberFormat(state.locale, { style: 'currency', currency: p.numbers.currency, maximumFractionDigits: 0 }).format(v);
+  const useErr = h('div');
+  const useBtn = h('button', { class: 'primary', onclick: async () => {
+    useErr.replaceChildren();
+    try {
+      const { numbers } = await api('GET', `/ideas/${ideaId}/numbers`);
+      if (numbers?.price && !confirm(t('bp.useConfirm'))) return;
+      await api('PUT', `/ideas/${ideaId}/numbers`, { ...inputsFromPlan(p.numbers), taxPct: numbers?.taxPct ?? 0 });
+      try { sessionStorage.setItem('nexora.scrollNext', '1'); } catch { /* storage unavailable */ }
+      render();
+    } catch (ex) { useErr.append(alertBox('error', errText(ex))); }
+  } }, icon('calculator'), t('bp.useNumbers'));
+  const sum = p.executiveSummary;
+  return h('div', { class: 'bp' },
+    h('div', { class: 'bp-decision ' + VERDICT_KIND[p.decision.verdict] },
+      h('div', { class: 'bp-verdict' }, h('span', { class: 'r-label' }, t('bp.decision')), h('strong', null, t('bp.verdict.' + p.decision.verdict))),
+      h('div', { class: 'bp-reason' }, h('p', null, p.decision.reason),
+        p.decision.conditions.length ? [h('p', { class: 'r-label' }, t(p.decision.verdict === 'go_if' ? 'bp.conditions' : 'bp.watchFor')), h('ul', null, p.decision.conditions.map((c) => h('li', null, c)))] : null)),
+    p.clusters.length ? h('div', { class: 'bp-clusters' }, h('span', { class: 'muted small' }, t('bp.clusters')), p.clusters.map((c) => h('span', { class: 'chip static' }, t('bp.cluster.' + c)))) : null,
+
+    h('h4', { class: 'bp-h' }, icon('file-text'), t('bp.summary')),
+    h('div', { class: 'bp-sum' }, [['problem', sum.problem], ['solution', sum.solution], ['customers', sum.customers], ['businessModel', sum.businessModel], ['edge', sum.edge], ['nextMilestone', sum.nextMilestone]]
+      .map(([k, v]) => h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('bp.sum.' + k)), h('p', null, v)))),
+
+    h('h4', { class: 'bp-h' }, icon('compass'), t('bp.strategy')),
+    h('div', { class: 'grid cols-2 tight' },
+      h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('bp.shortTerm')), h('ol', { class: 'plan-steps' }, p.strategy.shortTerm.map((x) => h('li', null, x)))),
+      h('div', { class: 'plan-box' }, h('p', { class: 'r-label' }, t('bp.longTerm')), h('ol', { class: 'plan-steps' }, p.strategy.longTerm.map((x) => h('li', null, x))))),
+
+    h('h4', { class: 'bp-h' }, icon('gauge'), t('bp.scorecard'), h('span', { class: 'bp-avg' }, t('bp.avg', { n: avg.toFixed(1) }))),
+    h('div', { class: 'bp-score-groups' }, SCORE_GROUPS.map(([g, factors]) => h('div', { class: 'plan-box bp-score-group' },
+      h('p', { class: 'r-label' }, t('bp.group.' + g)),
+      factors.map((f) => { const x = scoreOf(f); return h('div', { class: 'bp-score' },
+        h('div', { class: 'bp-score-top' }, h('span', null, t('bp.factor.' + f)), h('b', { class: 'num' }, `${x.score}/10`)), bar(x.score * 10), h('p', { class: 'muted small' }, x.note)); })))),
+
+    h('div', { class: 'grid cols-2 tight bp-two' },
+      h('div', null, h('h4', { class: 'bp-h' }, icon('users'), t('bp.contacts')),
+        h('ol', { class: 'plan-channels' }, p.contacts.map((c) => h('li', null, h('strong', null, c.who), h('p', { class: 'muted' }, c.why), h('p', null, c.how))))),
+      h('div', null, h('h4', { class: 'bp-h' }, icon('layers'), t('bp.resources')),
+        h('p', { class: 'r-label' }, t('bp.people')),
+        h('ul', { class: 'bp-list' }, p.resources.people.map((x) => h('li', null, h('strong', null, x.role), ' · ', h('span', { class: 'muted' }, x.when), h('p', null, x.why)))),
+        h('p', { class: 'r-label' }, t('bp.materials')),
+        h('ul', { class: 'bp-list' }, p.resources.materials.map((x) => h('li', null, h('strong', null, x.item), h('p', null, x.why)))))),
+
+    h('h4', { class: 'bp-h' }, icon('wallet'), t('bp.numbers')),
+    h('div', { class: 'lp-stats four' },
+      [['bp.n.price', money(p.numbers.price)], ['bp.n.unitCost', money(p.numbers.unitCost)], ['bp.n.sales', String(p.numbers.salesFirstMonth)], ['bp.n.fixed', money(p.numbers.fixedMonthly)]]
+        .map(([k, v]) => h('div', { class: 'lp-stat' }, h('span', { class: 'l' }, t(k)), h('span', { class: 'n' }, v)))),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'bp-items' },
+      h('thead', null, h('tr', null, h('th', null, t('bp.item')), h('th', null, t('bp.kind')), h('th', { class: 'r' }, t('bp.amount')))),
+      h('tbody', null, p.numbers.startupItems.map((i) => h('tr', null, h('td', null, i.item), h('td', null, h('span', { class: 'badge neutral' }, t('bp.kind.' + i.kind))), h('td', { class: 'r num' }, money(i.amount))))),
+      h('tfoot', null, h('tr', null, h('td', { colspan: 2 }, t('bp.total')), h('td', { class: 'r num' }, money(p.numbers.startupItems.reduce((s, i) => s + i.amount, 0))))))),
+    h('p', { class: 'r-label' }, t('bp.assumptions')),
+    h('ul', { class: 'plan-warn' }, p.numbers.assumptions.map((a) => h('li', null, a))),
+    h('div', { class: 'wt-controls' }, useBtn, h('span', { class: 'muted small' }, t('bp.useHelp'))), useErr);
+}
+
+function businessPlanCard(ideaId, hasAnalysis) {
+  const body = h('div');
+  const root = h('div', { class: 'card bp-card', id: 'plan' }, secHead('target', t('bp.title'), t('bp.intro'), 'green'), body);
+  const err = h('div');
+  let timer = null;
+  const load = async () => draw(await api('GET', `/ideas/${ideaId}/business-plan`));
+  const start = async () => {
+    err.replaceChildren();
+    try { draw(await api('POST', `/ideas/${ideaId}/business-plan`)); } catch (ex) { err.append(alertBox('error', errText(ex))); }
+  };
+  function draw(s) {
+    clearTimeout(timer);
+    let out;
+    if (!hasAnalysis || !s.analysisId) out = h('p', { class: 'muted' }, t('bp.needAnalysis'));
+    else if (!s.plan) {
+      const older = s.olderPlan ? h('button', { type: 'button', class: 'ghost tiny', onclick: async () => {
+        const { plan } = await api('GET', `/ideas/${ideaId}/business-plan/${s.olderPlan.analysisId}`);
+        older.replaceWith(h('div', null, h('p', { class: 'muted small' }, t('bp.olderNote', { date: fmtDay(s.olderPlan.createdAt) })), businessPlanView(plan, ideaId)));
+      } }, t('bp.older')) : null;
+      out = h('div', null,
+        h('ul', { class: 'bp-promise' }, ['decision', 'summary', 'strategy', 'contacts', 'scorecard', 'numbers'].map((k) => h('li', null, icon('check'), t('bp.promise.' + k)))),
+        h('div', { class: 'wt-controls' }, h('button', { class: 'primary', onclick: start }, icon('sparkles'), t('bp.make')), h('span', { class: 'muted' }, t('bp.free'))), older);
+    } else if (s.plan.status === 'running') {
+      out = h('p', { class: 'wt-running', role: 'status' }, h('span', { class: 'spinner small' }), t('bp.running'));
+      timer = setTimeout(() => { if (root.isConnected) load().catch(() => {}); }, 2000);
+    } else if (s.plan.status === 'failed') {
+      out = h('div', null, alertBox('error', t('fail.' + (s.plan.errorCode || 'provider_error'))), h('button', { onclick: start }, t('bp.retry')));
+    } else {
+      out = h('div', null, s.plan.sample ? alertBox('warn', t('bp.sample')) : null, businessPlanView(s.plan.result, ideaId),
+        h('p', { class: 'muted small' }, t('bp.madeOn', { date: fmtDay(s.plan.createdAt) })));
+    }
+    body.replaceChildren(err, out);
+  }
+  body.append(loading());
+  load().catch((ex) => body.replaceChildren(alertBox('error', errText(ex))));
+  return root;
+}
+
+// ---------- 5-year financial plan (computed in calc.js from the calculator inputs) ----------
+function financialPlan(inputs, money) {
+  const s = statements(inputs);
+  const yrs = s.years;
+  const head = h('thead', null, h('tr', null, h('th', null, ''), yrs.map((y) => h('th', { class: 'r' }, t('fp.year', { n: y.year })))));
+  const row = (label, get, cls = '') => h('tr', { class: cls }, h('td', null, t(label)), yrs.map((y) => { const v = get(y) || 0; return h('td', { class: 'r num' + (v < 0 ? ' neg' : '') }, money(v)); }));
+  const table = (title, rows) => h('div', { class: 'fp-table' }, h('p', { class: 'r-label' }, title), h('div', { class: 'table-wrap' }, h('table', null, head.cloneNode(true), h('tbody', null, rows))));
+  const tile = (label, value, sub) => h('div', { class: 'lp-stat' }, h('span', { class: 'l' }, label), h('span', { class: 'n' }, value), sub ? h('span', { class: 'muted s' }, sub) : null);
+  return h('div', { class: 'fp' },
+    h('h3', null, t('fp.title')), h('p', { class: 'muted' }, t('fp.text')),
+    h('div', { class: 'lp-stats four' },
+      tile(t('fp.capitalNeed'), money(s.capitalNeed), s.lowestCashMonth ? t('fp.lowest', { n: s.lowestCashMonth }) : t('fp.noGap')),
+      tile(t('fp.capital'), money(s.capital), t('fp.buffer', { v: money(s.safetyBuffer) })),
+      tile(t('fp.breakEven'), s.breakEvenMonth ? t('ns.calc.month', { n: s.breakEvenMonth }) : '–', s.breakEvenMonth ? t('fp.breakEvenSub') : t('fp.notIn5')),
+      tile(t('fp.net5'), money(s.totalNetIncome), t('fp.net5Sub'))),
+    h('p', { class: 'r-label chart-title' }, t('fp.chartTitle')),
+    cashChart(s.months.map((m) => ({ month: m.month, cash: m.cash, profit: m.operating })), money, t('fp.chartLabel')),
+    table(t('fp.pl'), [
+      row('fp.revenue', (y) => y.revenue), row('fp.cogs', (y) => -y.cogs), row('fp.gross', (y) => y.grossProfit, 'sub'),
+      row('fp.fixed', (y) => -y.fixed), row('fp.startupExpense', (y) => -y.startupExpense), row('fp.depreciation', (y) => -y.depreciation),
+      row('fp.operating', (y) => y.operatingProfit, 'sub'), row('fp.tax', (y) => -y.tax), row('fp.net', (y) => y.netIncome, 'total')]),
+    table(t('fp.cf'), [
+      row('fp.cfOperating', (y) => y.cashFlow.operating), row('fp.cfInvesting', (y) => y.cashFlow.investing), row('fp.cfFinancing', (y) => y.cashFlow.financing),
+      row('fp.cfNet', (y) => y.cashFlow.net, 'sub'), row('fp.cfEnd', (y) => y.cashFlow.endCash, 'total')]),
+    table(t('fp.bs'), [
+      row('fp.bsCash', (y) => y.balance.cash), row('fp.bsAssets', (y) => y.balance.fixedAssets), row('fp.bsTotalAssets', (y) => y.balance.totalAssets, 'sub'),
+      row('fp.bsCapital', (y) => y.balance.capital), row('fp.bsRetained', (y) => y.balance.retained), row('fp.bsEquity', (y) => y.balance.totalEquity, 'total')]),
+    h('p', { class: 'help' }, t('fp.honest')));
 }
 
 function nextStepsCard(ideaId, hasAnalysis) {

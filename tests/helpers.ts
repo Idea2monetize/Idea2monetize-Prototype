@@ -28,6 +28,7 @@ export async function startApp(env: Record<string, string> = {}, provider?: AiPr
       await app.nextSteps.idle();
       await app.grill.idle();
       await app.pivots.idle();
+      await app.businessPlan.idle();
       await new Promise<void>((r) => app.server.close(() => r()));
     },
   };
