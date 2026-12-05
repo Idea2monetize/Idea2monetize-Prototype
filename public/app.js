@@ -65,6 +65,12 @@ function setLocale(loc, persist = true) {
 }
 
 // ---------- draft idea (typed on the home page before signing up) ----------
+/**
+ * Nexora's story is three steps: describe the idea, get an honest verdict, test it cheaply.
+ * Extras (investor grill, pivots, idea battle, market watch, first-customers plan) stay in the code and keep working
+ * from their links, but are not shown while this is false. Turn one back on when real users ask for it.
+ */
+const SHOW_EXTRAS = false;
 const DRAFT_KEY = 'nexora.draft';
 const getDraft = () => { try { return sessionStorage.getItem(DRAFT_KEY) || ''; } catch { return ''; } };
 const setDraft = (v) => { try { v ? sessionStorage.setItem(DRAFT_KEY, v) : sessionStorage.removeItem(DRAFT_KEY); } catch { /* storage unavailable */ } };
@@ -120,6 +126,7 @@ function signOut() { return api('POST', '/auth/logout').catch(() => {}).then(() 
 
 function publicTopbar(active) {
   return h('div', { class: 'topbar' }, h('div', { class: 'topbar-inner' }, brand(), h('span', { class: 'spacer' }), langSelect(),
+    active !== 'how' ? h('a', { class: 'topbar-link', href: '#/how' }, t('nav.how')) : null,
     active !== 'pricing' ? h('a', { class: 'topbar-link', href: '#/pricing' }, t('nav.pricing')) : null,
     state.user
       ? h('a', { class: 'btn primary small', href: '#/' }, icon('layout-dashboard'), t('nav.dashboard'))
@@ -146,7 +153,8 @@ function shell(content, active) {
       h('span', { class: 'sb-label' }, t('sb.workspace')),
       item('#/', 'layout-dashboard', t('nav.dashboard'), 'dash'),
       item('#/ideas/new', 'plus', t('nav.newIdea'), 'new'),
-      item('#/battle', 'swords', t('bt.open'), 'battle'),
+      SHOW_EXTRAS ? item('#/battle', 'swords', t('bt.open'), 'battle') : null,
+      item('#/how', 'circle-help', t('nav.how'), 'how'),
       h('span', { class: 'sb-label' }, t('sb.more')),
       item('#/home', 'house', t('nav.home'), 'home'),
       item('#/pricing', 'tag', t('nav.pricing'), 'pricing'),
@@ -375,7 +383,7 @@ async function dashboardView() {
   try { flash = sessionStorage.getItem('nexora.flash'); sessionStorage.removeItem('nexora.flash'); } catch { /* storage unavailable */ }
   const head = pageHead({ title: t('dash.title'), sub: t('dash.subtitle'),
     actions: list.length ? [
-      list.filter((i) => i.latest).length >= 2 ? h('a', { class: 'btn', href: '#/battle' }, icon('swords'), t('bt.open')) : null,
+      SHOW_EXTRAS && list.filter((i) => i.latest).length >= 2 ? h('a', { class: 'btn', href: '#/battle' }, icon('swords'), t('bt.open')) : null,
       h('a', { class: 'btn primary', href: '#/ideas/new' }, icon('plus'), t('nav.newIdea'))] : null });
 
   if (!list.length) {
@@ -390,7 +398,7 @@ async function dashboardView() {
           h('p', { class: 'muted small-gap' }, t('new.examples')),
           h('div', { class: 'chips' }, [1, 2, 3, 4].map(example))),
         h('ol', { class: 'journey' },
-          [['1', 'dash.j1'], ['2', 'dash.j2'], ['3', 'dash.j3'], ['4', 'dash.j4']].map(([n, k]) =>
+          [['1', 'dash.j1'], ['2', 'dash.j2'], ['3', 'dash.j3']].map(([n, k]) =>
             h('li', null, h('span', { class: 'j-n' }, n), h('div', null, h('strong', null, t(k + '.title')), h('p', null, t(k + '.text')))))))), 'dash');
     return;
   }
@@ -405,7 +413,8 @@ async function dashboardView() {
     tile('lightbulb', 'indigo', t('dash.tile.ideas'), String(list.length), t('dash.tile.analysed', { n: list.filter((i) => i.latest).length })),
     tile('coins', 'amber', t('dash.tile.left'), `${u.creditsRemaining}/${u.creditsLimit}`, h('span', null, t('usage.resets', { date: fmtDay(u.resetsAt) }), ' · ', h('a', { href: '#/pricing' }, t('pro.getMore'))), bar(u.creditsLimit ? (u.creditsRemaining / u.creditsLimit) * 100 : 0)),
     tile('list-checks', 'green', t('dash.tile.tests'), total ? `${done}/${total}` : '–', total ? t('dash.tile.testsSub') : t('dash.tile.testsNone')),
-    tile('radar', 'sky', t('dash.tile.watch'), watched ? t('dash.tile.on') : t('dash.tile.off'), watched ? watched.title : t('dash.tile.watchNone')));
+    SHOW_EXTRAS ? tile('radar', 'sky', t('dash.tile.watch'), watched ? t('dash.tile.on') : t('dash.tile.off'), watched ? watched.title : t('dash.tile.watchNone')) : null);
+  if (!SHOW_EXTRAS) tiles.classList.add('three');
   shell(h('div', { class: 'stack' }, flash ? alertBox('info', t(flash)) : null, head, tiles,
     h('div', { class: 'idea-grid' }, list.map(ideaCard),
       h('a', { class: 'idea-card add', href: '#/ideas/new' }, h('span', { class: 'plus' }, icon('plus')), h('span', null, t('nav.newIdea'))))), 'dash');
@@ -515,16 +524,16 @@ const STATUS_KIND = { queued: 'neutral', running: 'warn', completed: 'ok', faile
 const GRADE_KIND = { promising: 'ok', needs_work: 'warn', high_risk: 'bad' };
 
 /** The steps of working on an idea, with where the founder is now. Buttons scroll to each part of the page. */
-const WS_TABS = [['analysis', 'gauge'], ['plan', 'target'], ['test', 'list-checks'], ['numbers', 'calculator'], ['watch', 'radar']];
+const WS_TABS = [['verdict', 'gauge'], ['test', 'list-checks'], ['numbers', 'calculator'], ...(SHOW_EXTRAS ? [['watch', 'radar']] : [])];
 /** What the founder should do next on this idea: the tab to open and one sentence. Only one step is ever "next". */
 function nextStep(sum, analyses, ctx) {
   const running = analyses.some((a) => a.status === 'queued' || a.status === 'running');
-  if (running) return { tab: 'analysis', key: 'running' };
-  if (!sum.latest) return { tab: 'analysis', key: 'analyse' };
-  if (!ctx.hasPlan) return { tab: 'plan', key: 'plan' };
+  if (running) return { tab: 'verdict', key: 'running' };
+  if (!sum.latest) return { tab: 'verdict', key: 'analyse' };
+  if (!ctx.hasPlan) return { tab: 'verdict', key: 'plan' };
   if (!(sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal)) return { tab: 'test', key: sum.checksTotal ? 'testMore' : 'test' };
   if (!ctx.hasNumbers) return { tab: 'numbers', key: 'numbers' };
-  if (!sum.watching) return { tab: 'watch', key: 'watch' };
+  if (SHOW_EXTRAS && !sum.watching) return { tab: 'watch', key: 'watch' };
   return { tab: null, key: 'allSet' };
 }
 /** Tabs of the idea page. Each shows one step; a tick marks the steps already done. */
@@ -577,8 +586,8 @@ async function workspaceView(id, tab = null) {
     : h('p', { class: 'muted' }, t('ws.noHistory'));
   const hasAnalysis = analyses.some((a) => a.status === 'completed');
   const step = nextStep(sum, analyses, { hasPlan: bp.plan?.status === 'completed', hasNumbers: !!nums.numbers?.price });
-  const active = WS_TABS.some(([k]) => k === tab) ? tab : step.tab || 'analysis';
-  const done = { analysis: !!L, plan: bp.plan?.status === 'completed', test: sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal, numbers: !!nums.numbers?.price, watch: !!sum.watching };
+  const active = WS_TABS.some(([k]) => k === tab) ? tab : tab === 'analysis' || tab === 'plan' ? 'verdict' : step.tab || 'verdict';
+  const done = { verdict: !!L && bp.plan?.status === 'completed', test: sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal, numbers: !!nums.numbers?.price, watch: !!sum.watching };
   const analysisTab = () => [
     L ? h('div', { class: 'ws-top' },
       h('div', { class: 'card latest' },
@@ -600,13 +609,12 @@ async function workspaceView(id, tab = null) {
         h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
         h('p', { class: 'muted' }, creditLine(usage.creditsRemaining)), runBtn),
       h('div', { class: 'card' }, secHead('lightbulb', t('ws.details'), null, 'amber'), details)),
-    analyses.length ? h('details', { class: 'card details-card' }, h('summary', null, secHead('clock', t('ws.history'), t('ws.historyCount', { n: analyses.length }), 'slate')), history) : null,
+    analyses.length > 1 ? h('details', { class: 'card details-card' }, h('summary', null, secHead('clock', t('ws.history'), t('ws.historyCount', { n: analyses.length }), 'slate')), history) : null,
   ];
   const tabs = {
-    analysis: analysisTab,
-    plan: () => [businessPlanCard(id, hasAnalysis), h('div', { class: 'card' }, customerPlanSection(id, hasAnalysis))],
-    test: () => [validationCard(id, hasAnalysis, idea), stressCard(id, idea, L, usage)],
-    numbers: () => [h('div', { class: 'card next-steps', id: 'next' }, calculatorSection(id))],
+    verdict: () => [...analysisTab(), L ? businessPlanCard(id, hasAnalysis) : null],
+    test: () => [validationCard(id, hasAnalysis, idea), SHOW_EXTRAS ? stressCard(id, idea, L, usage) : null],
+    numbers: () => [h('div', { class: 'card next-steps', id: 'next' }, calculatorSection(id)), SHOW_EXTRAS ? h('div', { class: 'card' }, customerPlanSection(id, hasAnalysis)) : null],
     watch: () => [watchCard(id)],
   };
   shell(h('div', { class: 'stack' },
@@ -1497,19 +1505,16 @@ function homeView() {
         tryBox(),
         h('ul', { class: 'hero-points' }, ['p1', 'p2', 'p3'].map((k) => h('li', null, h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'), t('home.hero.' + k))))),
       h('div', { class: 'hero-demo reveal delay' }, heroDemo()))),
-    h('section', { class: 'stat-strip' }, h('div', { class: 'wrap stats' },
-      [['6', 'home.stat.scores'], ['5', 'home.stat.risks'], ['100%', 'home.stat.labels'], ['0', 'home.stat.card']].map(([n, k]) =>
-        h('div', { class: 'stat' }, h('span', { class: 'stat-n num' }, n), h('span', { class: 'stat-l' }, t(k)))))),
 
     h('section', { class: 'home-sec' }, h('div', { class: 'wrap' },
       head(t('home.how.title'), t('home.how.text')),
       h('div', { class: 'how-steps' },
         howStep('1', 'home.how.1', h('div', { class: 'mini-input' }, t('home.demo.3.idea'), h('span', { class: 'dm-caret', 'aria-hidden': 'true' }))),
-        howStep('2', 'home.how.2', h('div', { class: 'mini-sources' }, ['home.how.src1', 'home.how.src2', 'home.how.src3'].map((k) =>
-          h('span', { class: 'src-chip' }, h('span', { class: 'dm-ok' }, '✓'), t(k))))),
-        howStep('3', 'home.how.3', h('div', { class: 'mini-scores' }, [['feasibility', 8], ['customer_demand', 7], ['competition', 4]].map(([d, v]) =>
+        howStep('2', 'home.how.2', h('div', { class: 'mini-scores' }, [['feasibility', 8], ['customer_demand', 7], ['competition', 4]].map(([d, v]) =>
           h('div', { class: 'dm-row' }, h('span', { class: 'dm-name' }, t('dim.' + d)), bar(v * 10), h('b', { class: 'num' }, String(v)))),
-          h('span', { class: 'badge warn' }, t('grade.needs_work'))))))),
+          h('span', { class: 'badge warn' }, t('bp.verdict.go_if')))),
+        howStep('3', 'home.how.3', h('div', { class: 'hw-checks' }, ['how.test.c1', 'how.test.c2', 'how.test.c3'].map((k, i) => h('div', { class: 'hw-check' + (i < 2 ? ' done' : '') }, h('span', null, i < 2 ? '✓' : ''), t(k)))))),
+      h('p', { class: 'how-more' }, h('a', { href: '#/how' }, t('home.how.more'), ' →')))),
 
     h('section', { class: 'home-sec tinted' }, h('div', { class: 'wrap' },
       head(t('home.get.title'), t('home.get.text')),
@@ -1541,7 +1546,7 @@ function homeView() {
       h('div', { class: 'final' }, h('h2', null, t('home.final.title')), h('p', null, t('home.final.text')), ctas()))),
 
     h('footer', { class: 'home-foot' }, h('div', { class: 'wrap' },
-      h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', { class: 'foot-links' }, h('a', { href: '#/pricing' }, t('nav.pricing')), h('a', { href: '#/privacy' }, t('nav.privacy')), h('span', null, t('home.foot.note')))))), 'home');
+      h('span', { class: 'foot-brand' }, h('img', { src: '/logo-96.png', alt: '', width: 22, height: 22 }), t('app.name')), h('span', { class: 'foot-links' }, h('a', { href: '#/how' }, t('nav.how')), h('a', { href: '#/pricing' }, t('nav.pricing')), h('a', { href: '#/privacy' }, t('nav.privacy')), h('span', null, t('home.foot.note')))))), 'home');
   revealOnScroll(document.querySelectorAll('.home .feature, .home .how-step, .home .sec-head, .home .final, .home .faq-list, .home .stat'));
 }
 
@@ -1992,17 +1997,37 @@ async function pricingView() {
       h('div', { class: 'pr-card' },
         h('h2', null, t('pro.free')), h('div', { class: 'pr-price' }, h('strong', null, t('pro.freePrice')), h('span', null, t('pro.forever'))),
         h('p', { class: 'muted' }, t('pro.freeText')),
-        h('ul', { class: 'pr-feats' }, feat('pro.f.credits', { n: limit }), feat('pro.f.report'), feat('pro.f.testing'), feat('pro.f.next'), feat('pro.f.battle'), feat('pro.f.watch1')),
+        h('ul', { class: 'pr-feats' }, feat('pro.f.credits', { n: limit }), feat('pro.f.report'), feat('pro.f.testing'), feat('pro.f.next'), SHOW_EXTRAS ? [feat('pro.f.battle'), feat('pro.f.watch1')] : null),
         state.user ? h('a', { class: 'btn block', href: '#/' }, t('pro.current')) : h('a', { class: 'btn block', href: '#/register' }, t('home.cta.start'))),
       h('div', { class: 'pr-card pro' },
         h('div', { class: 'row between' }, h('h2', null, t('pro.pro')), h('span', { class: 'badge soon' }, t('pro.soon'))),
         h('div', { class: 'pr-price' }, h('strong', null, PRO_PRICE[state.locale] || PRO_PRICE.en), h('span', null, t('pro.perMonth'))),
         h('p', { class: 'muted' }, t('pro.proText')),
-        h('ul', { class: 'pr-feats' }, feat('pro.f.everything'), feat('pro.f.moreCredits', { n: 30 }), feat('pro.f.grills'), feat('pro.f.watch5'), feat('pro.f.pdf')),
+        h('ul', { class: 'pr-feats' }, feat('pro.f.everything'), feat('pro.f.moreCredits', { n: 30 }), SHOW_EXTRAS ? [feat('pro.f.grills'), feat('pro.f.watch5')] : null, feat('pro.f.pdf')),
         proAction)),
     h('div', { class: 'pr-faq faq-list' },
       [1, 2, 3].map((n) => h('details', null, h('summary', null, t(`pro.q${n}`)), h('p', null, t(`pro.a${n}`))))));
   shell(page, state.user ? 'pricing' : 'pricing');
+}
+
+// ---------- how Nexora works: the whole product in three steps, for someone who has never seen it ----------
+function howView() {
+  const step = (n, ic, k, picture) => h('div', { class: 'hw-step' },
+    h('div', { class: 'hw-num' }, n),
+    h('div', { class: 'hw-body' }, h('h2', null, icon(ic), t(`how.${k}.title`)), h('p', { class: 'hw-lead' }, t(`how.${k}.text`)),
+      h('ul', { class: 'hw-list' }, [1, 2, 3].map((i) => h('li', null, h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'), t(`how.${k}.p${i}`))))),
+    h('div', { class: 'hw-pic', 'aria-hidden': 'true' }, picture));
+  const cta = state.user ? h('a', { class: 'btn primary large', href: '#/ideas/new' }, t('nav.newIdea')) : h('a', { class: 'btn primary large', href: '#/register' }, t('home.cta.start'));
+  const page = h('div', { class: 'how-page' + (state.user ? '' : ' wrap hw-public') },
+    h('header', { class: 'hw-head' }, h('span', { class: 'eyebrow' }, t('how.eyebrow')), h('h1', null, t('how.title')), h('p', { class: 'hw-one' }, t('how.oneLine'))),
+    step('1', 'lightbulb', 'describe', h('div', { class: 'mini-input' }, t('home.demo.3.idea'), h('span', { class: 'dm-caret' }))),
+    step('2', 'gauge', 'verdict', h('div', { class: 'hw-verdict' }, h('span', { class: 'badge big warn' }, t('bp.verdict.go_if')),
+      h('div', { class: 'mini-scores' }, [['customer_demand', 7], ['competition', 4], ['feasibility', 8]].map(([d, v]) => h('div', { class: 'dm-row' }, h('span', { class: 'dm-name' }, t('dim.' + d)), bar(v * 10), h('b', { class: 'num' }, String(v))))))),
+    step('3', 'list-checks', 'test', h('div', { class: 'hw-checks' }, ['how.test.c1', 'how.test.c2', 'how.test.c3'].map((k, i) => h('div', { class: 'hw-check' + (i < 2 ? ' done' : '') }, h('span', null, i < 2 ? '✓' : ''), t(k))))),
+    h('section', { class: 'card hw-not' }, h('h2', null, t('how.not.title')), h('ul', null, [1, 2, 3].map((i) => h('li', null, t(`how.not.${i}`))))),
+    h('div', { class: 'hw-cta' }, h('p', null, t('how.cta')), cta));
+  shell(page, 'how');
+  window.scrollTo(0, 0);
 }
 
 // ---------- privacy notice ----------
@@ -2052,6 +2077,7 @@ async function render() {
     if (landing) return await publicLandingView(landing[1]);
     if (hash === '#/pricing') return await pricingView();
     if (hash === '#/privacy') return privacyView();
+    if (hash === '#/how') return howView();
     const reset = /^#\/reset\?token=([^&]+)$/.exec(hash);
     if (reset) return resetView(decodeURIComponent(reset[1]));
     if (!state.user) {
@@ -2068,7 +2094,7 @@ async function render() {
     if (hash === '#/' || hash === '') return await dashboardView();
     if (hash === '#/ideas/new') return await newIdeaView();
     if ((m = /^#\/ideas\/([\w-]+)\/edit$/.exec(hash))) return await ideaFormView(m[1]);
-    if ((m = /^#\/ideas\/([\w-]+)(?:\/(analysis|plan|test|numbers|watch))?$/.exec(hash))) return await workspaceView(m[1], m[2] || null);
+    if ((m = /^#\/ideas\/([\w-]+)(?:\/(verdict|analysis|plan|test|numbers|watch))?$/.exec(hash))) return await workspaceView(m[1], m[2] || null);
     if ((m = /^#\/analyses\/([\w-]+)$/.exec(hash))) return await analysisView(m[1]);
     if ((m = /^#\/grill\/([\w-]+)$/.exec(hash))) return await grillView(m[1]);
     if (hash === '#/battle') return await battleView();
