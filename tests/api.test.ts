@@ -109,7 +109,9 @@ test('analysis: with research switched off, nothing is sourced and confidence st
     assert.deepEqual(r.sources, []);
     assert.equal(r.evidence.sourced, 0);
     assert.equal(r.confidence, 'low');
-    assert.equal((app.db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n, 1);
+    await app.businessPlan.idle();
+    // one call for the analysis, one for the GO / NO GO decision that follows it
+    assert.equal((app.db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n, 2);
   } finally { await app.close(); }
 });
 
@@ -140,7 +142,8 @@ test('analysis: the analysis request carries the JSON schema and the research so
     const idea = await createIdea(app, a.token);
     await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
     await app.analysis.idle();
-    assert.deepEqual(reqs.map((r) => r.task), ['research', 'analysis']);
+    await app.businessPlan.idle();
+    assert.deepEqual(reqs.map((r) => r.task), ['research', 'analysis', 'business-plan']);
     assert.deepEqual(reqs[0].webSearch, { maxUses: 3 });
     assert.equal(reqs[0].jsonSchema, undefined);
     assert.equal(reqs[1].webSearch, undefined);
@@ -392,7 +395,8 @@ test('model settings: tier models and the model stored with the analysis', async
     const s = await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
     assert.equal(s.json.analysis.model, 'standard-model');
     await app.analysis.idle();
-    assert.deepEqual(seen, ['standard-model']);
+    await app.businessPlan.idle();
+    assert.deepEqual(seen, ['standard-model', 'standard-model'], 'the analysis and the decision after it');
     assert.equal(app.cfg.ai.models.strong, 'base-model', 'tiers without their own setting fall back to AI_MODEL');
   } finally { await app.close(); }
   // nothing configured: the provider's own default model is used
@@ -403,7 +407,8 @@ test('model settings: tier models and the model stored with the analysis', async
     const idea = await createIdea(app2, a.token);
     await api(app2, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: a.token, body: {} });
     await app2.analysis.idle();
-    assert.deepEqual(seen, ['provider-default']);
+    await app2.businessPlan.idle();
+    assert.deepEqual(seen, ['provider-default', 'provider-default']);
   } finally { await app2.close(); }
 });
 

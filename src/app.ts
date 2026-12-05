@@ -85,6 +85,8 @@ export function createApp(cfg: Config, provider: AiProvider = createProvider(cfg
   nextSteps.recoverInterrupted();
   const businessPlan = new BusinessPlanService(db, gateway, validation);
   businessPlan.recoverInterrupted();
+  // the decision is part of the verdict: it starts by itself when an analysis is done (free; one per analysis)
+  analysis.onCompleted = (userId, ideaId) => { businessPlan.create(userId, ideaId); };
   const grill = new GrillService(db, gateway, usage, validation);
   const pivots = new PivotService(db, gateway, usage);
   pivots.recoverInterrupted();

@@ -47,6 +47,8 @@ export class AnalysisService {
   gateway: AiGateway;
   validation: ValidationService | null;
   inflight = new Set<Promise<void>>();
+  /** Called after an analysis completes; app.ts uses it to start the GO / NO GO decision, so one click gives one verdict. */
+  onCompleted: ((userId: string, ideaId: string) => void) | null = null;
 
   constructor(db: Db, cfg: Config, ideas: IdeasService, usage: UsageService, gateway: AiGateway, validation: ValidationService | null = null) {
     this.db = db; this.cfg = cfg; this.ideas = ideas; this.usage = usage; this.gateway = gateway; this.validation = validation;
@@ -151,6 +153,9 @@ export class AnalysisService {
       this.db
         .prepare("UPDATE analyses SET status='completed', result=?, input_tokens=?, output_tokens=?, cost_estimate=?, completed_at=? WHERE id=?")
         .run(JSON.stringify(result), budget.usedInput, budget.usedOutput, budget.cost, nowIso(), id);
+      try { this.onCompleted?.(row.user_id, row.idea_id); } catch (e) {
+        console.error(JSON.stringify({ level: 'warn', msg: 'after_analysis_failed', id, code: e instanceof Error ? e.message : 'unknown' }));
+      }
     } catch (e) {
       const code = e instanceof GatewayError ? e.code : 'internal_error';
       if (!(e instanceof GatewayError)) console.error(JSON.stringify({ level: 'error', msg: 'analysis_failed', id }));

@@ -28,6 +28,9 @@ export interface IdeaLatest {
   scores: { dimension: string; score: number }[];
   average: number;
   createdAt: string;
+  /** GO / GO IF / NO GO from the business plan of this analysis, once it is written */
+  verdict: string | null;
+  deciding: boolean;
 }
 export interface IdeaInput {
   title: string;
@@ -42,7 +45,7 @@ type Row = {
   id: string; title: string; description: string; problem: string; target_customer: string;
   revenue_model: string; target_market: string; created_at: string; updated_at: string;
   analysis_count?: number; last_analysis_at?: string | null; checks_done?: number; checks_total?: number;
-  latest_id?: string | null; latest_result?: string | null; latest_at?: string | null; watching?: number;
+  latest_id?: string | null; latest_result?: string | null; latest_at?: string | null; watching?: number; latest_verdict?: string | null; latest_plan_status?: string | null;
 };
 
 function latestFrom(r: Row): IdeaLatest | null {
@@ -51,7 +54,8 @@ function latestFrom(r: Row): IdeaLatest | null {
     const x = JSON.parse(r.latest_result) as { summary?: string; confidence?: string; assessment?: { grade?: string }; scores?: { dimension: string; score: number }[] };
     const scores = Array.isArray(x.scores) ? x.scores.map((s) => ({ dimension: String(s.dimension), score: Number(s.score) })) : [];
     const average = scores.length ? Math.round((scores.reduce((a, s) => a + s.score, 0) / scores.length) * 10) / 10 : 0;
-    return { analysisId: r.latest_id, grade: String(x.assessment?.grade ?? ''), confidence: String(x.confidence ?? ''), summary: String(x.summary ?? '').slice(0, 400), scores, average, createdAt: r.latest_at ?? '' };
+    return { analysisId: r.latest_id, grade: String(x.assessment?.grade ?? ''), confidence: String(x.confidence ?? ''), summary: String(x.summary ?? '').slice(0, 400), scores, average, createdAt: r.latest_at ?? '',
+      verdict: r.latest_verdict ?? null, deciding: r.latest_plan_status === 'running' };
   } catch {
     return null;
   }
@@ -119,9 +123,11 @@ export class IdeasService {
                 (SELECT COUNT(*) FROM checks c WHERE c.idea_id = i.id AND c.status = 'done') AS checks_done,
                 (SELECT COUNT(*) FROM checks c WHERE c.idea_id = i.id AND c.status != 'dropped') AS checks_total,
                 l.id AS latest_id, l.result AS latest_result, l.created_at AS latest_at,
+                p.status AS latest_plan_status, CASE WHEN p.status = 'completed' THEN json_extract(p.result, '$.decision.verdict') END AS latest_verdict,
                 EXISTS (SELECT 1 FROM market_watches w WHERE w.idea_id = i.id) AS watching
          FROM ideas i
-         LEFT JOIN analyses l ON l.id = (SELECT a.id FROM analyses a WHERE a.idea_id = i.id AND a.status = 'completed' AND a.result IS NOT NULL ORDER BY a.created_at DESC LIMIT 1) WHERE i.user_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC`,
+         LEFT JOIN analyses l ON l.id = (SELECT a.id FROM analyses a WHERE a.idea_id = i.id AND a.status = 'completed' AND a.result IS NOT NULL ORDER BY a.created_at DESC LIMIT 1)
+         LEFT JOIN business_plans p ON p.analysis_id = l.id WHERE i.user_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC`,
       )
       .all(userId) as Row[];
     return rows.map(toIdea);

@@ -17,17 +17,19 @@ test('business plan: one free plan per analysis, private, in the analysis langua
     const idea = await createIdea(app, u.token);
     const path = `/api/v1/ideas/${idea.id}/business-plan`;
     assert.equal((await api(app, 'POST', path, { token: u.token })).json.error.code, 'no_analysis');
-    await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'tr' } });
-    await app.analysis.idle();
-    await api(app, 'PUT', `/api/v1/ideas/${idea.id}/numbers`, { token: u.token, body: { currency: 'TRY', price: 75 } });
-    const credits = (await api(app, 'GET', '/api/v1/usage', { token: u.token })).json.usage.creditsUsed;
-
     assert.equal((await api(app, 'POST', path, { token: other.token })).status, 404);
     assert.equal((await api(app, 'GET', path, { token: other.token })).status, 404);
-    const started = await api(app, 'POST', path, { token: u.token });
-    assert.equal(started.status, 202);
-    assert.equal(started.json.plan.status, 'running');
+    await api(app, 'PUT', `/api/v1/ideas/${idea.id}/numbers`, { token: u.token, body: { currency: 'TRY', price: 75 } });
+    await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'tr' } });
+    await app.analysis.idle();
+    const credits = (await api(app, 'GET', '/api/v1/usage', { token: u.token })).json.usage.creditsUsed;
+
+    // the decision starts by itself once the analysis is done; the dashboard list shows it
+    assert.ok((await api(app, 'GET', path, { token: u.token })).json.plan, 'started without a click');
     await app.businessPlan.idle();
+    const listed = (await api(app, 'GET', '/api/v1/ideas', { token: u.token })).json.ideas[0].latest;
+    assert.equal(listed.verdict, 'go_if');
+    assert.equal(listed.deciding, false);
     const done = (await api(app, 'GET', path, { token: u.token })).json;
     assert.equal(done.plan.status, 'completed');
     assert.equal(done.plan.sample, true);
@@ -47,14 +49,15 @@ test('business plan: one free plan per analysis, private, in the analysis langua
     // in the data export; a new analysis allows a new plan and keeps the old one readable
     const exp = (await api(app, 'GET', '/api/v1/me/export', { token: u.token })).json;
     assert.equal(exp.businessPlans.length, 1);
+    const firstAnalysisId = listed.analysisId;
     await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en' } });
     await app.analysis.idle();
+    await app.businessPlan.idle();
     const fresh = (await api(app, 'GET', path, { token: u.token })).json;
-    assert.equal(fresh.plan, null);
-    assert.ok(fresh.olderPlan);
-    const old = await api(app, 'GET', `${path}/${fresh.olderPlan.analysisId}`, { token: u.token });
-    assert.equal(old.json.plan.decision.verdict, 'go_if');
-    assert.equal((await api(app, 'GET', `${path}/${fresh.olderPlan.analysisId}`, { token: other.token })).status, 404);
+    assert.equal(fresh.plan.status, 'completed', 'the new analysis got its own decision');
+    const old = await api(app, 'GET', `${path}/${firstAnalysisId}`, { token: u.token });
+    assert.equal(old.json.plan.decision.verdict, 'go_if', 'the earlier plan stays readable');
+    assert.equal((await api(app, 'GET', `${path}/${firstAnalysisId}`, { token: other.token })).status, 404);
   } finally { await app.close(); }
 });
 
@@ -68,9 +71,8 @@ test('business plan: a bad answer fails and can be tried again; the checks', asy
     const idea = await createIdea(app, u.token);
     await api(app, 'POST', `/api/v1/ideas/${idea.id}/analyses`, { token: u.token, body: { outputLanguage: 'en' } });
     await app.analysis.idle();
-    const path = `/api/v1/ideas/${idea.id}/business-plan`;
-    await api(app, 'POST', path, { token: u.token });
     await app.businessPlan.idle();
+    const path = `/api/v1/ideas/${idea.id}/business-plan`;
     assert.equal((await api(app, 'GET', path, { token: u.token })).json.plan.errorCode, 'invalid_output');
     bad = false;
     assert.equal((await api(app, 'POST', path, { token: u.token })).status, 202);

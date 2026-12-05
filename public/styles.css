@@ -1306,3 +1306,10 @@ body.in-app:has(main.app-content) { background: var(--canvas); }
 .hw-cta { text-align: center; margin-top: 2.2rem; }
 .hw-cta p { font-size: 1.08rem; font-weight: 550; margin: 0 0 1rem; }
 @media (max-width: 860px) { .hw-step { grid-template-columns: 1fr; gap: 1rem; } .hw-num { width: 44px; height: 44px; font-size: 1.2rem; } }
+
+/* one verdict: the decision on top, the analysis score under it as the reason */
+.verdict-card .bp-decision { margin: .2rem 0 1.3rem; }
+.verdict-card .verdict-why { margin: 0 0 .5rem; }
+.verdict-card .verdict-wait { padding: 1.1rem 1.2rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); margin: .2rem 0 0; }
+.verdict-card .verdict-get { margin: .2rem 0 1.3rem; }
+.verdict-card > .btn { margin-top: .2rem; }

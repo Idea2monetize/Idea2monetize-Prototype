@@ -10,7 +10,8 @@ app.watch.start(Number(process.env.WATCH_CHECK_MINUTES ?? 60) * 60_000);
 const stop = () => {
   app.server.close();
   app.watch.stop();
-  void Promise.all([app.analysis.idle(), app.watch.idle(), app.nextSteps.idle(), app.grill.idle(), app.pivots.idle(), app.businessPlan.idle()]).finally(() => process.exit(0));
+  // analyses first: a finishing analysis can still start a business plan
+  void app.analysis.idle().then(() => Promise.all([app.watch.idle(), app.nextSteps.idle(), app.grill.idle(), app.pivots.idle(), app.businessPlan.idle()])).finally(() => process.exit(0));
 };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

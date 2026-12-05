@@ -333,7 +333,7 @@ function reportExcerpt(wide = false) {
   const finding = (key, label, kind, n) => h('div', { class: 'finding' },
     h('span', { class: 'badge ' + kind }, t('label.' + label)), h('p', null, t(key), n ? h('sup', null, n) : null));
   return h('figure', { class: 'report' + (wide ? ' wide' : ''), 'aria-hidden': 'true' },
-    h('div', { class: 'report-head' }, h('strong', null, t('auth.preview.idea')), h('span', { class: 'badge warn' }, t('grade.needs_work'))),
+    h('div', { class: 'report-head' }, h('strong', null, t('auth.preview.idea')), h('span', { class: 'badge warn' }, t('bp.verdict.go_if'))),
     h('div', { class: 'report-body' },
       h('div', { class: 'r-col' }, h('p', { class: 'r-label' }, t('an.scorecard')), scores.map(([d, v]) => row(d, v))),
       h('div', { class: 'r-col' }, h('p', { class: 'r-label' }, t('home.preview.findings')),
@@ -360,7 +360,7 @@ function ideaCard(i) {
   const [next] = nextStepFor(i);
   return h('a', { class: 'idea-card', href: `#/ideas/${i.id}` },
     h('div', { class: 'ic-top' },
-      L ? h('span', { class: 'badge ' + GRADE_KIND[L.grade] }, t('grade.' + L.grade)) : h('span', { class: 'badge neutral' }, t('dash.never')),
+      verdictBadge(L),
       i.watching ? h('span', { class: 'badge watch-b' }, t('dash.watching')) : null,
       h('span', { class: 'spacer' }),
       h('span', { class: 'ic-date' }, fmtDay(i.lastAnalysisAt || i.updatedAt))),
@@ -529,6 +529,7 @@ const WS_TABS = [['verdict', 'gauge'], ['test', 'list-checks'], ['numbers', 'cal
 function nextStep(sum, analyses, ctx) {
   const running = analyses.some((a) => a.status === 'queued' || a.status === 'running');
   if (running) return { tab: 'verdict', key: 'running' };
+  if (ctx.deciding) return { tab: 'verdict', key: 'deciding' };
   if (!sum.latest) return { tab: 'verdict', key: 'analyse' };
   if (!ctx.hasPlan) return { tab: 'verdict', key: 'plan' };
   if (!(sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal)) return { tab: 'test', key: sum.checksTotal ? 'testMore' : 'test' };
@@ -568,8 +569,9 @@ async function workspaceView(id, tab = null) {
       err.replaceChildren();
       runBtn.disabled = true;
       try {
-        const r = await api('POST', `/ideas/${id}/analyses`, { outputLanguage: langSel.value });
-        location.hash = `#/analyses/${r.analysis.id}`;
+        await api('POST', `/ideas/${id}/analyses`, { outputLanguage: langSel.value });
+        const to = `#/ideas/${id}/verdict`;
+        if (location.hash === to) render(); else location.hash = to;
       } catch (ex) { err.append(alertBox('error', errText(ex))); runBtn.disabled = false; }
     },
   }, icon('play'), t('ws.run'));
@@ -585,20 +587,16 @@ async function workspaceView(id, tab = null) {
           h('td', null, h('a', { href: `#/analyses/${a.id}` }, t('ws.open'))))))))
     : h('p', { class: 'muted' }, t('ws.noHistory'));
   const hasAnalysis = analyses.some((a) => a.status === 'completed');
-  const step = nextStep(sum, analyses, { hasPlan: bp.plan?.status === 'completed', hasNumbers: !!nums.numbers?.price });
+  const plan = bp.plan;
+  const anRunning = analyses.some((a) => a.status === 'queued' || a.status === 'running');
+  const deciding = plan?.status === 'running';
+  const step = nextStep(sum, analyses, { hasPlan: plan?.status === 'completed', hasNumbers: !!nums.numbers?.price, deciding });
   const active = WS_TABS.some(([k]) => k === tab) ? tab : tab === 'analysis' || tab === 'plan' ? 'verdict' : step.tab || 'verdict';
   const done = { verdict: !!L && bp.plan?.status === 'completed', test: sum.checksTotal > 0 && sum.checksDone >= sum.checksTotal, numbers: !!nums.numbers?.price, watch: !!sum.watching };
   const analysisTab = () => [
-    L ? h('div', { class: 'ws-top' },
-      h('div', { class: 'card latest' },
-        secHead('gauge', t('ws.latest'), fmtDate(L.createdAt), 'indigo'),
-        h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[L.grade] }, t('grade.' + L.grade)),
-          L.confidence ? h('span', { class: 'muted' }, t('an.confidence', { level: t('conf.' + L.confidence) })) : null),
-        h('div', { class: 'latest-body' },
-          h('div', { class: 'ic-avg' }, h('span', { class: 'big num' }, L.average.toFixed(1)), h('span', { class: 'of' }, t('dash.avgOf'))),
-          scoreMini(L.scores)),
-        L.summary ? h('p', { class: 'latest-sum' }, L.summary) : null,
-        h('a', { class: 'btn primary', href: `#/analyses/${L.analysisId}` }, icon('file-text'), t('ws.openReport'), icon('arrow-right'))),
+    L || anRunning ? h('div', { class: 'ws-top' },
+      verdictCard(),
+      !L ? h('div', { class: 'ws-side' }, h('div', { class: 'card' }, secHead('lightbulb', t('ws.details'), null, 'amber'), details)) :
       h('div', { class: 'ws-side' },
         h('div', { class: 'card' }, secHead('refresh-cw', t('ws.runAgain'), t('ws.runAgainText'), 'sky'), err,
           h('div', { class: 'field' }, h('label', { for: 'outlang' }, t('ws.outputLanguage')), langSel),
@@ -611,8 +609,36 @@ async function workspaceView(id, tab = null) {
       h('div', { class: 'card' }, secHead('lightbulb', t('ws.details'), null, 'amber'), details)),
     analyses.length > 1 ? h('details', { class: 'card details-card' }, h('summary', null, secHead('clock', t('ws.history'), t('ws.historyCount', { n: analyses.length }), 'slate')), history) : null,
   ];
+  // One verdict: the GO / GO IF / NO GO decision. The analysis score sits under it as the reason, not as a second verdict.
+  function verdictCard() {
+    const startPlan = async (e) => {
+      err.replaceChildren();
+      e.currentTarget.disabled = true;
+      try { await api('POST', `/ideas/${id}/business-plan`); render(); } catch (ex) { err.append(alertBox('error', errText(ex))); e.currentTarget.disabled = false; }
+    };
+    const spin = (k) => h('p', { class: 'wt-running verdict-wait', role: 'status' }, h('span', { class: 'spinner small' }), t(k));
+    const decision = anRunning ? spin('ws.verdict.analysing')
+      : plan?.status === 'completed' ? [plan.sample ? alertBox('warn', t('bp.sample')) : null, decisionBox(plan.result)]
+      : deciding ? spin('ws.verdict.deciding')
+      : h('div', { class: 'verdict-get' }, plan?.status === 'failed' ? alertBox('error', t('fail.' + (plan.errorCode || 'provider_error'))) : null,
+        h('div', { class: 'wt-controls' }, h('button', { class: 'primary', onclick: startPlan }, icon('sparkles'), t('ws.verdict.get')), h('span', { class: 'muted' }, t('bp.free'))));
+    return h('div', { class: 'card latest verdict-card' },
+      secHead('gauge', t('ws.verdict.title'), L && !anRunning ? fmtDate(L.createdAt) : null, 'indigo'),
+      err, decision,
+      L && !anRunning ? [
+        h('p', { class: 'r-label verdict-why' }, t('ws.verdict.score')),
+        h('div', { class: 'latest-body' },
+          h('div', { class: 'ic-avg' }, h('span', { class: 'big num' }, L.average.toFixed(1)), h('span', { class: 'of' }, t('dash.avgOf'))),
+          scoreMini(L.scores)),
+        L.summary ? h('p', { class: 'latest-sum' }, L.summary) : null,
+        h('a', { class: 'btn', href: `#/analyses/${L.analysisId}` }, icon('file-text'), t('ws.openReport'), icon('arrow-right'))] : null);
+  }
+  const planCard = () => plan?.status === 'completed' && !anRunning
+    ? h('div', { class: 'card bp-card', id: 'plan' }, secHead('target', t('bp.title'), t('bp.intro'), 'green'),
+      businessPlanView(plan.result, id), h('p', { class: 'muted small' }, t('bp.madeOn', { date: fmtDay(plan.createdAt) })))
+    : null;
   const tabs = {
-    verdict: () => [...analysisTab(), L ? businessPlanCard(id, hasAnalysis) : null],
+    verdict: () => [...analysisTab(), planCard()],
     test: () => [validationCard(id, hasAnalysis, idea), SHOW_EXTRAS ? stressCard(id, idea, L, usage) : null],
     numbers: () => [h('div', { class: 'card next-steps', id: 'next' }, calculatorSection(id)), SHOW_EXTRAS ? h('div', { class: 'card' }, customerPlanSection(id, hasAnalysis)) : null],
     watch: () => [watchCard(id)],
@@ -628,7 +654,7 @@ async function workspaceView(id, tab = null) {
     nextStepBox(id, step, active),
     wsTabs(id, active, done, step.tab),
     h('div', { class: 'stack ws-pane' }, tabs[active]())), 'dash');
-  if (analyses.some((a) => a.status === 'queued' || a.status === 'running')) state.pollTimer = setTimeout(render, 2500);
+  if (anRunning || deciding) state.pollTimer = setTimeout(render, 2500);
 }
 
 
@@ -1151,6 +1177,21 @@ function calculatorSection(ideaId) {
 const VERDICT_KIND = { go: 'ok', go_if: 'warn', no_go: 'bad' };
 const SCORE_GROUPS = [['financial', ['financial']], ['intangible', ['moral', 'reputation']], ['tangible', ['premises', 'fixed_assets', 'customers', 'sustainability']]];
 
+/** Maps the old analysis grade to a verdict, for the demo on the home page. */
+const GRADE_VERDICT = { promising: 'go', needs_work: 'go_if', high_risk: 'no_go' };
+/** The one badge an idea shows in lists: its GO / NO GO decision, or the score while there is none. */
+function verdictBadge(L) {
+  if (!L) return h('span', { class: 'badge neutral' }, t('dash.never'));
+  if (L.verdict) return h('span', { class: 'badge ' + VERDICT_KIND[L.verdict] }, t('bp.verdict.' + L.verdict));
+  return h('span', { class: 'badge neutral' }, L.deciding ? t('dash.deciding') : t('dash.score', { n: L.average.toFixed(1) }));
+}
+function decisionBox(p) {
+  return h('div', { class: 'bp-decision ' + VERDICT_KIND[p.decision.verdict] },
+    h('div', { class: 'bp-verdict' }, h('span', { class: 'r-label' }, t('bp.decision')), h('strong', null, t('bp.verdict.' + p.decision.verdict))),
+    h('div', { class: 'bp-reason' }, h('p', null, p.decision.reason),
+      p.decision.conditions.length ? [h('p', { class: 'r-label' }, t(p.decision.verdict === 'go_if' ? 'bp.conditions' : 'bp.watchFor')), h('ul', null, p.decision.conditions.map((c) => h('li', null, c)))] : null));
+}
+
 function businessPlanView(p, ideaId) {
   const scoreOf = (f) => p.scorecard.find((x) => x.factor === f);
   const avg = p.scorecard.reduce((s, x) => s + x.score, 0) / p.scorecard.length;
@@ -1169,10 +1210,6 @@ function businessPlanView(p, ideaId) {
   // the decision and the summary are always shown; the rest opens on request
   const acc = (ic, title, right, ...body) => h('details', { class: 'bp-acc' }, h('summary', null, icon(ic), h('span', null, title), right), h('div', { class: 'bp-acc-body' }, body));
   return h('div', { class: 'bp' },
-    h('div', { class: 'bp-decision ' + VERDICT_KIND[p.decision.verdict] },
-      h('div', { class: 'bp-verdict' }, h('span', { class: 'r-label' }, t('bp.decision')), h('strong', null, t('bp.verdict.' + p.decision.verdict))),
-      h('div', { class: 'bp-reason' }, h('p', null, p.decision.reason),
-        p.decision.conditions.length ? [h('p', { class: 'r-label' }, t(p.decision.verdict === 'go_if' ? 'bp.conditions' : 'bp.watchFor')), h('ul', null, p.decision.conditions.map((c) => h('li', null, c)))] : null)),
     p.clusters.length ? h('div', { class: 'bp-clusters' }, h('span', { class: 'muted small' }, t('bp.clusters')), p.clusters.map((c) => h('span', { class: 'chip static' }, t('bp.cluster.' + c)))) : null,
 
     h('h4', { class: 'bp-h' }, icon('file-text'), t('bp.summary')),
@@ -1211,44 +1248,6 @@ function businessPlanView(p, ideaId) {
     h('p', { class: 'r-label' }, t('bp.assumptions')),
     h('ul', { class: 'plan-warn' }, p.numbers.assumptions.map((a) => h('li', null, a))),
     h('div', { class: 'wt-controls' }, useBtn, h('span', { class: 'muted small' }, t('bp.useHelp'))), useErr));
-}
-
-function businessPlanCard(ideaId, hasAnalysis) {
-  const body = h('div');
-  const root = h('div', { class: 'card bp-card', id: 'plan' }, secHead('target', t('bp.title'), t('bp.intro'), 'green'), body);
-  const err = h('div');
-  let timer = null;
-  const load = async () => draw(await api('GET', `/ideas/${ideaId}/business-plan`));
-  const start = async () => {
-    err.replaceChildren();
-    try { draw(await api('POST', `/ideas/${ideaId}/business-plan`)); } catch (ex) { err.append(alertBox('error', errText(ex))); }
-  };
-  function draw(s) {
-    clearTimeout(timer);
-    let out;
-    if (!hasAnalysis || !s.analysisId) out = h('p', { class: 'muted' }, t('bp.needAnalysis'));
-    else if (!s.plan) {
-      const older = s.olderPlan ? h('button', { type: 'button', class: 'ghost tiny', onclick: async () => {
-        const { plan } = await api('GET', `/ideas/${ideaId}/business-plan/${s.olderPlan.analysisId}`);
-        older.replaceWith(h('div', null, h('p', { class: 'muted small' }, t('bp.olderNote', { date: fmtDay(s.olderPlan.createdAt) })), businessPlanView(plan, ideaId)));
-      } }, t('bp.older')) : null;
-      out = h('div', null,
-        h('ul', { class: 'bp-promise' }, ['decision', 'summary', 'strategy', 'contacts', 'scorecard', 'numbers'].map((k) => h('li', null, icon('check'), t('bp.promise.' + k)))),
-        h('div', { class: 'wt-controls' }, h('button', { class: 'primary', onclick: start }, icon('sparkles'), t('bp.make')), h('span', { class: 'muted' }, t('bp.free'))), older);
-    } else if (s.plan.status === 'running') {
-      out = h('p', { class: 'wt-running', role: 'status' }, h('span', { class: 'spinner small' }), t('bp.running'));
-      timer = setTimeout(() => { if (root.isConnected) load().catch(() => {}); }, 2000);
-    } else if (s.plan.status === 'failed') {
-      out = h('div', null, alertBox('error', t('fail.' + (s.plan.errorCode || 'provider_error'))), h('button', { onclick: start }, t('bp.retry')));
-    } else {
-      out = h('div', null, s.plan.sample ? alertBox('warn', t('bp.sample')) : null, businessPlanView(s.plan.result, ideaId),
-        h('p', { class: 'muted small' }, t('bp.madeOn', { date: fmtDay(s.plan.createdAt) })));
-    }
-    body.replaceChildren(err, out);
-  }
-  body.append(loading());
-  load().catch((ex) => body.replaceChildren(alertBox('error', errText(ex))));
-  return root;
 }
 
 // ---------- 5-year financial plan (computed in calc.js from the calculator inputs) ----------
@@ -1370,7 +1369,7 @@ function reportSections(r, { previousScores = null, planAction = null } = {}) {
     nav,
     h('section', { class: 'card r-hero', id: 'r-overview', 'aria-label': t('an.assessment') },
       h('div', { class: 'r-hero-main' },
-        h('div', { class: 'grade' }, h('span', { class: 'badge big ' + GRADE_KIND[r.assessment.grade] }, t('grade.' + r.assessment.grade)),
+        h('div', { class: 'grade' },
           h('span', { class: 'muted' }, t('an.classification', { type: t('type.' + r.classification.type), sector: r.classification.sector }))),
         h('p', { class: 'r-lead' }, r.summary),
         h('p', { class: 'r-rationale' }, r.assessment.rationale),
@@ -1608,7 +1607,7 @@ function heroDemo() {
     status.replaceChildren(h('span', { class: 'dm-ok' }, '✓'), t('home.demo.searched'));
     rows.forEach((r, k) => { r.fill.style.width = d.scores[k] * 10 + '%'; r.num.textContent = String(d.scores[k]); });
     const avg = d.scores.reduce((a, b) => a + b, 0) / d.scores.length;
-    verdict.replaceChildren(h('span', { class: 'badge big ' + GRADE_KIND[d.grade] }, t('grade.' + d.grade)), h('span', { class: 'dm-avg num' }, avg.toFixed(1), h('small', null, ' /10')));
+    verdict.replaceChildren(h('span', { class: 'badge big ' + VERDICT_KIND[GRADE_VERDICT[d.grade]] }, t('bp.verdict.' + GRADE_VERDICT[d.grade])), h('span', { class: 'dm-avg num' }, avg.toFixed(1), h('small', null, ' /10')));
     verdict.classList.add('on');
     findings.replaceChildren(
       h('div', { class: 'dm-f' }, h('span', { class: 'badge ok' }, t('label.sourced')), h('p', null, t(`home.demo.${i + 1}.finding`))),
@@ -1637,7 +1636,7 @@ function heroDemo() {
     }
     await later(650); if (!alive()) return;
     const avg = d.scores.reduce((a, b) => a + b, 0) / d.scores.length;
-    verdict.replaceChildren(h('span', { class: 'badge big ' + GRADE_KIND[d.grade] }, t('grade.' + d.grade)), h('span', { class: 'dm-avg num' }, avg.toFixed(1), h('small', null, ' /10')));
+    verdict.replaceChildren(h('span', { class: 'badge big ' + VERDICT_KIND[GRADE_VERDICT[d.grade]] }, t('bp.verdict.' + GRADE_VERDICT[d.grade])), h('span', { class: 'dm-avg num' }, avg.toFixed(1), h('small', null, ' /10')));
     verdict.classList.add('on');
     await later(550); if (!alive()) return;
     findings.append(h('div', { class: 'dm-f in' }, h('span', { class: 'badge ok' }, t('label.sourced')), h('p', null, t(`home.demo.${i + 1}.finding`))));
